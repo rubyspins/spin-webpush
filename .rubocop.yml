@@ -1,0 +1,117 @@
+# bin/lint. Cops that suggest what Spinel refuses, or what CONTRIBUTING.md asks against, are off.
+plugins:
+  - rubocop-performance
+
+AllCops:
+  TargetRubyVersion: 3.2
+  NewCops: enable
+  SuggestExtensions: false
+  Exclude:
+    - bin/verify # from spin-gem-template
+    - bin/support/**/*
+    - bin/compat-report
+    - build/**/*
+    - vendor/**/*
+
+# The hyphenated files are the require spellings `gem "spin-webpush"` and spin use.
+Naming/FileName:
+  Exclude: [spin-webpush.rb, lib/spin-webpush.rb]
+Gemspec/DevelopmentDependencies:
+  Enabled: false # rbs stays in the gemspec, as in spin-gem-template
+
+# Parentheses are a choice per call: neither asked for nor against.
+Style/MethodCallWithArgsParentheses:
+  Enabled: false
+Style/MethodCallWithoutArgsParentheses:
+  Enabled: true
+
+Style/StringLiterals:
+  EnforcedStyle: double_quotes
+Style/StringLiteralsInInterpolation:
+  EnforcedStyle: double_quotes
+Style/Documentation:
+  Enabled: false
+Style/MutableConstant:
+  Enabled: false # literals are frozen; it would add .freeze to every String
+Style/StringConcatenation:
+  Mode: conservative
+# Each suggests what costs an allocation per call or what Spinel may not compile.
+Style/MultipleComparison:
+  Enabled: false
+Style/ArgumentsForwarding:
+  Enabled: false
+Style/ExplicitBlockArgument:
+  Enabled: false
+Style/ModuleFunction:
+  EnforcedStyle: extend_self
+Style/AccessorGrouping:
+  Enabled: false
+Style/ClassAndModuleChildren:
+  Enabled: false
+Style/TrailingCommaInHashLiteral:
+  Enabled: false
+Style/TrailingCommaInArrayLiteral:
+  Enabled: false
+Style/IfUnlessModifier:
+  Enabled: false
+Style/GuardClause:
+  Enabled: true
+Style/NumericPredicate:
+  Enabled: false # Spinel types `x > 0` directly; `positive?` is a call
+Style/ZeroLengthPredicate:
+  Enabled: false
+Style/SafeNavigationChainLength:
+  Enabled: false
+Style/OpenStructUse:
+  Enabled: true
+Style/GlobalVars:
+  Enabled: true
+
+Layout/LineLength:
+  Max: 150
+  AllowedPatterns:
+    - '\A\s*#' # comments wrap where they read best
+Layout/SpaceInsideHashLiteralBraces:
+  EnforcedStyle: no_space
+Layout/HashAlignment:
+  Enabled: false
+Layout/FirstHashElementIndentation:
+  EnforcedStyle: consistent
+Layout/MultilineMethodCallIndentation:
+  EnforcedStyle: indented
+Layout/ArgumentAlignment:
+  EnforcedStyle: with_fixed_indentation
+Layout/LineEndStringConcatenationIndentation:
+  Enabled: false
+Layout/EmptyLineAfterGuardClause:
+  Enabled: true # a blank line after anything that leaves early
+
+Naming/MethodParameterName:
+  AllowedNames: [id, io, db, ip, to, as, n, a, b, x, y, s]
+Naming/PredicateMethod:
+  Enabled: false
+Naming/VariableNumber:
+  Enabled: false
+
+# Short methods: split into private helpers.
+Metrics/MethodLength:
+  Max: 15
+  CountAsOne: [array, hash, heredoc, method_call]
+Metrics/AbcSize:
+  Max: 25
+Metrics/CyclomaticComplexity:
+  Max: 8
+Metrics/PerceivedComplexity:
+  Max: 9
+Metrics/ParameterLists:
+  Max: 6
+  CountKeywordArgs: false
+Metrics/BlockLength:
+  Enabled: false
+Metrics/ClassLength:
+  Enabled: false
+Metrics/ModuleLength:
+  Enabled: false
+
+Lint/MissingSuper:
+  Enabled: false

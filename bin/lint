@@ -1,0 +1,12 @@
+#!/usr/bin/env bash
+# bin/lint [-a]: RuboCop and reek must pass; flay (duplication) and debride (unused methods)
+# only report. -a lets RuboCop fix what it safely can.
+set -uo pipefail
+cd "$(dirname "$0")/.."
+export LANG=${LANG:-en_US.UTF-8}
+status=0
+echo "== rubocop"; bundle exec rubocop ${1:+"$1"} || status=1
+echo "== reek"; bundle exec reek lib || status=1
+echo "== flay"; bundle exec flay -m 25 lib
+echo "== debride"; bundle exec debride lib | grep -v '^$' | head -60
+exit $status

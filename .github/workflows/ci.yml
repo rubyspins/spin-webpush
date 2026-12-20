@@ -12,10 +12,22 @@ permissions:
   contents: read
 
 env:
-  # Official upstream matz/spinel release tarball (includes vendored libprism)
-  SPINEL_RELEASE_TAG: "2026.11.29"
+  # rubyspins/spinel at the revision Spin Road and Campfire pin, built once per image.
+  SPINEL_REV: 4179478788f298873e8206d07c503f664bd90723
 
 jobs:
+  lint:
+    runs-on: ubuntu-latest
+    env:
+      LANG: en_US.UTF-8
+    steps:
+      - uses: actions/checkout@v4
+      - uses: ruby/setup-ruby@v1
+        with:
+          ruby-version: "4.0"
+          bundler-cache: true
+      - run: bin/lint
+
   verify:
     name: Verify (${{ matrix.os }})
     runs-on: ${{ matrix.os }}
@@ -23,6 +35,8 @@ jobs:
       fail-fast: false
       matrix:
         os: [ubuntu-latest, macos-15]
+    env:
+      SPINEL_ROOT: ${{ github.workspace }}/.spinel # actions/cache refuses paths with ..
     steps:
       - uses: actions/checkout@v4
 
@@ -30,34 +44,24 @@ jobs:
         with:
           ruby-version: "3.4"
 
-      - name: Restore cached Spinel ${{ env.SPINEL_RELEASE_TAG }}
-        id: spinel-cache
+      - id: spinel-cache
         uses: actions/cache@v4
         with:
-          path: ~/.cache/spinel/${{ env.SPINEL_RELEASE_TAG }}
-          key: spinel-${{ runner.os }}-${{ runner.arch }}-${{ env.SPINEL_RELEASE_TAG }}
+          path: ${{ env.SPINEL_ROOT }}
+          key: spinel-${{ matrix.os }}-${{ env.SPINEL_REV }}
 
-      - name: Build pinned Spinel release if not cached
+      - name: Build rubyspins/spinel if not cached
         if: steps.spinel-cache.outputs.cache-hit != 'true'
-        shell: bash
         run: |
-          set -euo pipefail
-          INSTALL_DIR="${HOME}/.cache/spinel/${SPINEL_RELEASE_TAG}"
-          TMP_DIR="$(mktemp -d)"
-          trap 'rm -rf "${TMP_DIR}"' EXIT
-          TARBALL="${TMP_DIR}/spinel-${SPINEL_RELEASE_TAG}.tar.xz"
-          curl -fsSL --retry 3 --retry-delay 2 \
-            -o "${TARBALL}" \
-            "https://github.com/matz/spinel/releases/download/${SPINEL_RELEASE_TAG}/spinel-${SPINEL_RELEASE_TAG}.tar.xz"
-          mkdir -p "${TMP_DIR}/src"
-          tar -xJf "${TARBALL}" --strip-components=1 -C "${TMP_DIR}/src"
-          JOBS="$(nproc 2>/dev/null || sysctl -n hw.ncpu 2>/dev/null || echo 2)"
-          make -C "${TMP_DIR}/src" -j"${JOBS}"
-          make -C "${TMP_DIR}/src" install PREFIX="${INSTALL_DIR}"
+          git clone --filter=blob:none https://github.com/rubyspins/spinel.git "$SPINEL_ROOT"
+          git -C "$SPINEL_ROOT" checkout --detach "$SPINEL_REV"
+          make -C "$SPINEL_ROOT" deps
+          make -C "$SPINEL_ROOT" -j4
 
       - name: Add Spinel to PATH
-        shell: bash
-        run: echo "${HOME}/.cache/spinel/${SPINEL_RELEASE_TAG}/bin" >> "${GITHUB_PATH}"
+        run: |
+          test "$(git -C "$SPINEL_ROOT" rev-parse HEAD)" = "$SPINEL_REV"
+          echo "$SPINEL_ROOT/bin" >> "$GITHUB_PATH"
 
       - name: Install rbs
         run: gem install --no-document rbs

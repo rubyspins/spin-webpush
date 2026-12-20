@@ -1,0 +1,35 @@
+# bin/lint. Off: what RuboCop's Metrics already cover, and what this codebase does on purpose
+# (modules of functions, `nil?` checks).
+detectors:
+  TooManyStatements:
+    enabled: false
+  UtilityFunction:
+    enabled: false
+  IrresponsibleModule:
+    enabled: false
+  NilCheck:
+    enabled: false
+  Attribute:
+    enabled: false
+  TooManyConstants:
+    enabled: false
+  InstanceVariableAssumption:
+    enabled: false
+  FeatureEnvy:
+    enabled: false
+  DuplicateMethodCall:
+    max_calls: 3
+  LongParameterList:
+    max_params: 5
+    exclude:
+      - "SpinWebPush#self.deliver" # keyword options with defaults
+  NestedIterators:
+    max_allowed_nesting: 2
+  TooManyInstanceVariables:
+    max_instance_variables: 8
+  TooManyMethods:
+    max_methods: 40
+  UncommunicativeVariableName:
+    accept: ['/^[a-z]$/', '/^_/', '/[0-9]$/']
+  UncommunicativeParameterName:
+    accept: ['/^[a-z]$/', '/^_/']
