@@ -172,10 +172,10 @@ def discover_package(root, options:)
   fail_verify("Missing #{gem_name}.gemspec", options: options) unless File.exist?(gemspec_path)
 
   require_name = gem_name.tr("-", "_")
-  const_name = gem_name.split("-").map(&:capitalize).join
   lib_file = File.join(root, "lib", "#{require_name}.rb")
   fail_verify("Missing canonical implementation file lib/#{require_name}.rb", options: options) unless File.exist?(lib_file)
 
+  const_name = File.read(lib_file)[/^module (\w+)/, 1]
   lib_version = File.read(lib_file)[/^\s*VERSION\s*=\s*"([^"]+)"/, 1]
   fail_verify("Could not parse VERSION from lib/#{require_name}.rb", options: options) unless lib_version
   if lib_version != toml_version
@@ -220,15 +220,12 @@ def consumer_script(require_spelling, const_name)
   <<~RUBY
     require "#{require_spelling}"
     puts "version=\#{#{const_name}::VERSION}"
-    puts "ascii=\#{#{const_name}.label("ruby")}"
-    puts "unicode=\#{#{const_name}.label("ルビー ruby")}"
-    puts "tags=\#{#{const_name}.join_tags(["ruby", "", "ルビー", nil, "native"])}"
-    begin
-      #{const_name}.label("   ")
-      puts "blank_error=missed"
-    rescue ArgumentError => e
-      puts "blank_error=\#{e.message}"
-    end
+    keys = ["BCVxsr7N_eNgVRqvHtD0zTZsEc6-VV-JvLexhqUzORcxaOzi6-AYWXvTBHm4bjyPjs7Vd8pZGH6SRpkNtoIAiw4", "BTBZMqHH6r4Tts7J_aSIgg"]
+    puts "valid=\#{#{const_name}.valid_keys?(keys[0], keys[1])}"
+    puts "permitted=\#{#{const_name}.permitted_endpoint?("https://web.push.apple.com/x")}"
+    subscription = #{const_name}::Subscription.new(endpoint: "https://web.push.apple.com/x", p256dh: keys[0], auth: keys[1])
+    body = #{const_name}.encrypt("hello", subscription, salt: "s" * 16, sender_key: "\\x01" * 32)
+    puts "body=\#{[body].pack("m0")}"
   RUBY
 end
 
