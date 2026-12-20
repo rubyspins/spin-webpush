@@ -1,0 +1,9 @@
+version=0.1.0
+init_count=1
+ascii=RUBY!
+trimmed=SPINEL!
+unicode=ルビー RUBY!
+tags=ruby · ルビー · native
+empty_tags=
+blank_error=name must not be blank
+nil_error=name must be a non-empty String

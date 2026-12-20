@@ -1,0 +1,23 @@
+# Public signatures of SpinWebpush, written by hand, and shipped in the gem.
+#
+# They describe what the code does, not what we would like it to do: a Spinel build with
+# `--rbs sig` trusts them and emits native code from them, so a wrong signature here is a
+# wrong program there. Keep them in step with lib/: bin/verify validates them with
+# `rbs -I sig validate` and builds the parity test with them under `--strict-rbs` and
+# `-DSP_RBS_CHECK`.
+#
+# A parameter the code checks itself stays typed for its callers, and the check stays in
+# the code: label still raises ArgumentError for nil, which every signed slot accepts.
+module SpinWebpush
+  VERSION: String
+
+  # How many times the library body has run (1 once loaded, whatever the require order).
+  def self.init_count: () -> Integer
+
+  # The name trimmed and upcased, with "!". Raises ArgumentError for nil or a blank name.
+  def self.label: (String name) -> String
+
+  # The non-empty tags, trimmed, joined with separator. nil tags are skipped. Raises
+  # ArgumentError unless tags is an Array.
+  def self.join_tags: (Array[untyped] tags, ?String separator) -> String
+end

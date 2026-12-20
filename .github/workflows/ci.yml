@@ -1,0 +1,100 @@
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+  schedule:
+    - cron: "0 6 * * 1"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+env:
+  # Official upstream matz/spinel release tarball (includes vendored libprism)
+  SPINEL_RELEASE_TAG: "2026.11.29"
+
+jobs:
+  verify:
+    name: Verify (${{ matrix.os }})
+    runs-on: ${{ matrix.os }}
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, macos-15]
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: ruby/setup-ruby@v1
+        with:
+          ruby-version: "3.4"
+
+      - name: Restore cached Spinel ${{ env.SPINEL_RELEASE_TAG }}
+        id: spinel-cache
+        uses: actions/cache@v4
+        with:
+          path: ~/.cache/spinel/${{ env.SPINEL_RELEASE_TAG }}
+          key: spinel-${{ runner.os }}-${{ runner.arch }}-${{ env.SPINEL_RELEASE_TAG }}
+
+      - name: Build pinned Spinel release if not cached
+        if: steps.spinel-cache.outputs.cache-hit != 'true'
+        shell: bash
+        run: |
+          set -euo pipefail
+          INSTALL_DIR="${HOME}/.cache/spinel/${SPINEL_RELEASE_TAG}"
+          TMP_DIR="$(mktemp -d)"
+          trap 'rm -rf "${TMP_DIR}"' EXIT
+          TARBALL="${TMP_DIR}/spinel-${SPINEL_RELEASE_TAG}.tar.xz"
+          curl -fsSL --retry 3 --retry-delay 2 \
+            -o "${TARBALL}" \
+            "https://github.com/matz/spinel/releases/download/${SPINEL_RELEASE_TAG}/spinel-${SPINEL_RELEASE_TAG}.tar.xz"
+          mkdir -p "${TMP_DIR}/src"
+          tar -xJf "${TARBALL}" --strip-components=1 -C "${TMP_DIR}/src"
+          JOBS="$(nproc 2>/dev/null || sysctl -n hw.ncpu 2>/dev/null || echo 2)"
+          make -C "${TMP_DIR}/src" -j"${JOBS}"
+          make -C "${TMP_DIR}/src" install PREFIX="${INSTALL_DIR}"
+
+      - name: Add Spinel to PATH
+        shell: bash
+        run: echo "${HOME}/.cache/spinel/${SPINEL_RELEASE_TAG}/bin" >> "${GITHUB_PATH}"
+
+      - name: Install rbs
+        run: gem install --no-document rbs
+
+      - name: Print toolchain versions
+        run: |
+          ruby --version
+          bundle --version
+          rbs --version
+          spinel --version
+
+      - name: Run CRuby, RubyGems, Bundler, and Spinel parity verification
+        run: |
+          [ ! -x ./bin/compat-report-test ] || ./bin/compat-report-test
+          ./bin/verify --index
+
+  upstream-master:
+    name: Track upstream matz/spinel master (non-blocking)
+    if: github.event_name == 'schedule' || github.event_name == 'workflow_dispatch'
+    continue-on-error: true
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: ruby/setup-ruby@v1
+        with:
+          ruby-version: "3.4"
+      - name: Build upstream matz/spinel master
+        shell: bash
+        run: |
+          set -euo pipefail
+          git clone --depth 1 https://github.com/matz/spinel.git ~/spinel-master
+          cd ~/spinel-master
+          make deps
+          make -j"$(nproc)"
+          echo "${HOME}/spinel-master/bin" >> "${GITHUB_PATH}"
+      - run: gem install --no-document rbs
+      - name: Verify against upstream master
+        run: |
+          spinel --version
+          ./bin/verify --index

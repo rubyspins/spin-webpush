@@ -1,0 +1,535 @@
+#!/usr/bin/env ruby
+# frozen_string_literal: true
+
+Encoding.default_external = Encoding::UTF_8 # files are UTF-8 whatever the locale
+
+# Single verification command for CRuby, RubyGems packaging, Bundler loading,
+# direct `spin test`, the RBS signatures in sig/ (validated, and the parity test built
+# with them), and an independent downstream Spinel consumer app.
+# Exits nonzero on missing tools, failed compilation, failed execution, or mismatched output.
+#
+# Optional machine-readable compatibility report:
+#   ./bin/verify --report build/compat-report.json [--spinel-root DIR]
+#                [--compiler-repo URL] [--compiler-rev SHA]
+#                [--target native] [--adapter none]
+
+require "fileutils"
+require "json"
+require "open3"
+require "optparse"
+require "tmpdir"
+require_relative "support/compat_report"
+
+ROOT = File.expand_path("..", __dir__)
+
+options = {
+  report_path: nil,
+  spinel_root: ENV["SPINEL_ROOT"],
+  compiler_repo: ENV["SPINEL_REPOSITORY"],
+  compiler_rev: ENV["SPINEL_REVISION"],
+  target: "native",
+  adapter: "none",
+}
+
+OptionParser.new do |opts|
+  opts.banner = "Usage: bin/verify [options]"
+  opts.on("--index", "Verify an isolated disposable Git index") { options[:index] = true }
+  opts.on("--report PATH", "Write a machine-readable compatibility JSON report to PATH") { |v| options[:report_path] = v }
+  opts.on("--spinel-root DIR", "Use Spinel checkout at DIR (prepends DIR/bin to PATH)") { |v| options[:spinel_root] = v }
+  opts.on("--compiler-repo URL", "Explicit compiler repository URL or owner/repo") { |v| options[:compiler_repo] = v }
+  opts.on("--compiler-rev SHA", "Explicit full 40-char compiler git revision") { |v| options[:compiler_rev] = v }
+  opts.on("--target TARGET", "Target name recorded in report (default: native)") { |v| options[:target] = v }
+  opts.on("--adapter ADAPTER", "Adapter name recorded in report (default: none)") { |v| options[:adapter] = v }
+  opts.on("-h", "--help", "Show this help message") do
+    puts opts
+    exit 0
+  end
+end.parse!(ARGV)
+
+if options[:spinel_root] && !options[:spinel_root].empty?
+  spinel_root_abs = File.expand_path(options[:spinel_root])
+  spinel_bin_dir = File.join(spinel_root_abs, "bin")
+  if File.directory?(spinel_bin_dir)
+    ENV["PATH"] = "#{spinel_bin_dir}#{File::PATH_SEPARATOR}#{ENV.fetch("PATH", "")}"
+  end
+  options[:spinel_root] = spinel_root_abs
+end
+
+$commands = []
+$compile_checks = []
+$load_checks = []
+$behavior_checks = []
+$skipped_checks = []
+$pkg_info = nil
+$compiler_info = nil
+$artifact_digest = nil
+
+def write_report_if_requested(options)
+  return unless options[:report_path] && $pkg_info
+
+  report = {
+    "subject" => {
+      "gem" => $pkg_info[:gem_name],
+      "version" => $pkg_info[:version],
+      "source_digest" => $pkg_info[:source_digest],
+      "artifact_digest" => $artifact_digest,
+      "entry_point" => "lib/#{$pkg_info[:require_name]}.rb",
+      "entry_points" => $pkg_info[:entry_points],
+    },
+    "compiler" => $compiler_info || {
+      "name" => "spinel",
+      "repository" => nil,
+      "revision" => nil,
+      "version_string" => nil,
+      "cruby_version" => RUBY_DESCRIPTION,
+      "provenance_notes" => ["compiler was not resolved before verification failed"],
+    },
+    "environment" => {
+      "target" => options[:target],
+      "platform" => CompatReport.platform_id,
+      "uname" => CompatReport.uname_string,
+      "adapter" => options[:adapter],
+    },
+    "commands" => $commands,
+    "stages" => {
+      "compile" => CompatReport.build_stage(checks: $compile_checks),
+      "load" => CompatReport.build_stage(checks: $load_checks),
+      "behavior" => CompatReport.build_stage(checks: $behavior_checks),
+    },
+    "unsupported_or_skipped" => $skipped_checks,
+  }
+
+  finalized = CompatReport.finalize_report(report)
+  FileUtils.mkdir_p(File.dirname(File.expand_path(options[:report_path])))
+  File.write(options[:report_path], JSON.pretty_generate(finalized) + "\n")
+  finalized
+end
+
+def fail_verify(msg, options:)
+  write_report_if_requested(options)
+  warn "FAIL: #{msg}"
+  exit 1
+end
+
+def run_cmd_raw(cmd, chdir: ROOT, env: {}, label: nil, stage: "behavior")
+  t0 = Process.clock_gettime(Process::CLOCK_MONOTONIC)
+  out, err, status = Open3.capture3(env, *cmd, chdir: chdir)
+  ms = ((Process.clock_gettime(Process::CLOCK_MONOTONIC) - t0) * 1000).round
+  $commands << {
+    "label" => label || cmd.join(" "),
+    "stage" => stage,
+    "argv" => cmd,
+    "exit_status" => status.exitstatus,
+    "duration_ms" => ms,
+  }
+  [out, err, status]
+end
+
+def run_cmd(cmd, chdir: ROOT, env: {}, label: nil, stage: "behavior", options:)
+  out, err, status = run_cmd_raw(cmd, chdir: chdir, env: env, label: label, stage: stage)
+  unless status.success?
+    tag = label || cmd.join(" ")
+    detail = [out, err].reject(&:empty?).join("\n").lines.last(6).join.strip
+    case stage
+    when "compile"
+      $compile_checks << { "name" => tag, "status" => "fail", "detail" => detail }
+    when "load"
+      $load_checks << { "name" => tag, "status" => "fail", "detail" => detail }
+    else
+      $behavior_checks << { "name" => tag, "status" => "fail", "detail" => detail }
+    end
+    write_report_if_requested(options)
+    warn "FAIL [#{tag}] (exit #{status.exitstatus})"
+    warn "--- stdout ---\n#{out}" unless out.empty?
+    warn "--- stderr ---\n#{err}" unless err.empty?
+    exit 1
+  end
+  [out, err, status]
+end
+
+def require_tool(name, options:)
+  found = nil
+  ENV.fetch("PATH", "").split(File::PATH_SEPARATOR).each do |dir|
+    candidate = File.join(dir, name)
+    if File.file?(candidate) && File.executable?(candidate)
+      found = candidate
+      break
+    end
+  end
+  fail_verify("Required tool '#{name}' not found on PATH. Install Ruby, Bundler, rbs (gem install rbs) and Spinel (spin + spinel).", options: options) unless found
+  found
+end
+
+def discover_package(root, options:)
+  spin_toml_path = File.join(root, "spin.toml")
+  fail_verify("Missing spin.toml in #{root}", options: options) unless File.exist?(spin_toml_path)
+  toml = File.read(spin_toml_path)
+  gem_name = toml[/^\s*name\s*=\s*"([^"]+)"/, 1]
+  toml_version = toml[/^\s*version\s*=\s*"([^"]+)"/, 1]
+  fail_verify("Could not parse [package] name/version from spin.toml", options: options) unless gem_name && toml_version
+
+  gemspec_path = File.join(root, "#{gem_name}.gemspec")
+  fail_verify("Missing #{gem_name}.gemspec", options: options) unless File.exist?(gemspec_path)
+
+  require_name = gem_name.tr("-", "_")
+  const_name = gem_name.split("-").map(&:capitalize).join
+  lib_file = File.join(root, "lib", "#{require_name}.rb")
+  fail_verify("Missing canonical implementation file lib/#{require_name}.rb", options: options) unless File.exist?(lib_file)
+
+  lib_version = File.read(lib_file)[/^\s*VERSION\s*=\s*"([^"]+)"/, 1]
+  fail_verify("Could not parse VERSION from lib/#{require_name}.rb", options: options) unless lib_version
+  if lib_version != toml_version
+    fail_verify("Version mismatch: spin.toml has #{toml_version}, lib/#{require_name}.rb has #{lib_version}", options: options)
+  end
+
+  spec = Gem::Specification.load(gemspec_path)
+  fail_verify("Failed to load #{gemspec_path}", options: options) unless spec
+  if spec.name != gem_name || spec.version.to_s != toml_version
+    fail_verify("Gemspec mismatch: expected #{gem_name} #{toml_version}, got #{spec.name} #{spec.version}", options: options)
+  end
+
+  required_files = ["lib/#{require_name}.rb", "#{require_name}.rb", "spin.toml", "sig/#{require_name}.rbs"]
+  if gem_name != require_name
+    required_files << "lib/#{gem_name}.rb"
+    required_files << "#{gem_name}.rb"
+  end
+  missing_packaged = required_files - spec.files
+  unless missing_packaged.empty?
+    fail_verify("Gemspec is missing required files: #{missing_packaged.join(', ')}", options: options)
+  end
+
+  entry_points = ["lib/#{require_name}.rb", "#{require_name}.rb"]
+  if gem_name != require_name
+    entry_points << "lib/#{gem_name}.rb"
+    entry_points << "#{gem_name}.rb"
+  end
+
+  {
+    gem_name: gem_name,
+    require_name: require_name,
+    const_name: const_name,
+    version: toml_version,
+    gemspec_path: gemspec_path,
+    hyphenated: gem_name != require_name,
+    entry_points: entry_points,
+    source_digest: CompatReport.digest_files(root, spec.files),
+  }
+end
+
+def consumer_script(require_spelling, const_name)
+  <<~RUBY
+    require "#{require_spelling}"
+    puts "version=\#{#{const_name}::VERSION}"
+    puts "ascii=\#{#{const_name}.label("ruby")}"
+    puts "unicode=\#{#{const_name}.label("ルビー ruby")}"
+    puts "tags=\#{#{const_name}.join_tags(["ruby", "", "ルビー", nil, "native"])}"
+    begin
+      #{const_name}.label("   ")
+      puts "blank_error=missed"
+    rescue ArgumentError => e
+      puts "blank_error=\#{e.message}"
+    end
+  RUBY
+end
+
+def load_only_script(require_spelling, const_name)
+  <<~RUBY
+    require "#{require_spelling}"
+    puts "loaded=\#{#{const_name}::VERSION}"
+  RUBY
+end
+
+tools = {}
+%w[ruby gem bundle spin spinel rbs].each { |tool| tools[tool] = require_tool(tool, options: options) }
+
+pkg = discover_package(ROOT, options: options)
+$pkg_info = pkg
+$compiler_info = CompatReport.resolve_compiler(
+  spinel_bin: tools["spinel"],
+  spinel_root: options[:spinel_root],
+  compiler_repo: options[:compiler_repo],
+  compiler_rev: options[:compiler_rev],
+)
+
+puts "Verifying #{pkg[:gem_name]} #{pkg[:version]} (#{pkg[:const_name]})..."
+
+test_file = File.join(ROOT, "test", "#{pkg[:require_name]}_test.rb")
+expected_file = File.join(ROOT, "test", "#{pkg[:require_name]}_test.expected")
+fail_verify("Missing #{test_file}", options: options) unless File.exist?(test_file)
+fail_verify("Missing #{expected_file}", options: options) unless File.exist?(expected_file)
+expected_out = File.read(expected_file)
+
+behavioral_failures = []
+
+# 1. Direct CRuby parity check against test/*.expected
+cruby_out, = run_cmd(["ruby", "-Ilib", test_file], label: "CRuby direct test", stage: "behavior", options: options)
+if cruby_out != expected_out
+  diff_msg = "CRuby direct test output mismatch: #{CompatReport.first_diff_line(expected_out, cruby_out)}"
+  $behavior_checks << { "name" => "cruby-direct-test", "status" => "fail", "detail" => diff_msg }
+  if options[:report_path]
+    # Keep running compile & load checks so the report separates compile/load from behavior.
+    behavioral_failures << diff_msg
+  else
+    fail_verify("CRuby direct test output mismatch!\nExpected:\n#{expected_out}\nActual:\n#{cruby_out}", options: options)
+  end
+else
+  $behavior_checks << { "name" => "cruby-direct-test", "status" => "pass", "detail" => "matches #{File.basename(expected_file)}" }
+  puts "PASS [1/5] CRuby direct test matches #{File.basename(expected_file)}"
+end
+
+# 2. Direct Spinel `spin test` + explicit comparison of compiled native test binary against .expected
+spin_out, spin_err, spin_st = run_cmd_raw(["spin", "test"], label: "spin test", stage: "compile")
+native_test_bin = File.join(ROOT, "build", "test", "#{pkg[:require_name]}_test")
+compiled_ok = File.executable?(native_test_bin) && !spin_out.include?("(build failed)") && !spin_err.include?("syntax errors")
+
+if !compiled_ok
+  detail = [spin_out, spin_err].reject(&:empty?).join("\n").lines.last(6).join.strip
+  $compile_checks << { "name" => "spin-test-compile", "status" => "fail", "detail" => detail }
+  fail_verify("spin test failed to compile:\n#{detail}", options: options)
+else
+  $compile_checks << { "name" => "spin-test-compile", "status" => "pass", "detail" => "compiled #{File.basename(native_test_bin)}" }
+end
+
+if !spin_st.success?
+  detail = [spin_out, spin_err].reject(&:empty?).join("\n").lines.last(6).join.strip
+  $behavior_checks << { "name" => "spin-test-parity", "status" => "fail", "detail" => detail }
+  if options[:report_path]
+    behavioral_failures << "spin test behavioral failure: #{detail}"
+  else
+    fail_verify("spin test behavioral check failed after compilation:\n#{detail}", options: options)
+  end
+else
+  native_test_out, = run_cmd([native_test_bin], label: "native test binary vs #{File.basename(expected_file)}", stage: "behavior", options: options)
+  if native_test_out != expected_out
+    diff_msg = "native test binary mismatch vs #{File.basename(expected_file)}: #{CompatReport.first_diff_line(expected_out, native_test_out)}"
+    $behavior_checks << { "name" => "spin-test-expected", "status" => "fail", "detail" => diff_msg }
+    if options[:report_path]
+      behavioral_failures << diff_msg
+    else
+      fail_verify("#{diff_msg}\nExpected:\n#{expected_out}\nActual:\n#{native_test_out}", options: options)
+    end
+  else
+    $behavior_checks << { "name" => "spin-test-expected", "status" => "pass", "detail" => "matched #{File.basename(expected_file)}" }
+    puts "PASS [2/5] spin test compiled and matched #{File.basename(expected_file)}"
+  end
+end
+
+# 3. The RBS signatures: valid, and the parity test built with them by Spinel, trusted
+# (--rbs sig), refused where the code contradicts or drops one (--strict-rbs), and
+# aborting where a value reaches a signed slot with another type (-DSP_RBS_CHECK).
+run_cmd(["rbs", "-I", "sig", "validate"], label: "rbs validate", stage: "load", options: options)
+rbs_test_bin = File.join(ROOT, "build", "test", "#{pkg[:require_name]}_test_rbs")
+FileUtils.mkdir_p(File.dirname(rbs_test_bin))
+run_cmd(["spinel", "--strict-require", "--rbs", "sig", "--strict-rbs", "--cc=#{ENV.fetch("CC", "cc")} -DSP_RBS_CHECK",
+         "-I", "lib", test_file, "-o", rbs_test_bin],
+        label: "spinel --rbs sig --strict-rbs (test)", stage: "compile", options: options)
+$compile_checks << { "name" => "rbs-test-compile", "status" => "pass", "detail" => "compiled #{File.basename(rbs_test_bin)} with sig/" }
+rbs_test_out, = run_cmd([rbs_test_bin], label: "signed test binary vs #{File.basename(expected_file)}", stage: "behavior", options: options)
+if rbs_test_out != expected_out
+  diff_msg = "signed test binary mismatch vs #{File.basename(expected_file)}: #{CompatReport.first_diff_line(expected_out, rbs_test_out)}"
+  $behavior_checks << { "name" => "rbs-test-expected", "status" => "fail", "detail" => diff_msg }
+  if options[:report_path]
+    behavioral_failures << diff_msg
+  else
+    fail_verify("#{diff_msg}\nExpected:\n#{expected_out}\nActual:\n#{rbs_test_out}", options: options)
+  end
+else
+  $behavior_checks << { "name" => "rbs-test-expected", "status" => "pass", "detail" => "matched #{File.basename(expected_file)}" }
+  puts "PASS [3/5] sig/ validates, and the test built with it (--strict-rbs, -DSP_RBS_CHECK) matched #{File.basename(expected_file)}"
+end
+
+# 4. Isolated RubyGems build + install + Bundler.require & dual-order loading outside checkout
+installed_cruby_out = nil
+
+Dir.mktmpdir("spin-gem-verify-") do |tmp|
+  gem_out = File.join(tmp, "#{pkg[:gem_name]}-#{pkg[:version]}.gem")
+  run_cmd(["gem", "build", pkg[:gemspec_path], "-o", gem_out], label: "gem build", stage: "load", options: options)
+  $artifact_digest = "sha256:#{Digest::SHA256.file(gem_out).hexdigest}"
+
+  gem_home = File.join(tmp, "gem_home")
+  FileUtils.mkdir_p(gem_home)
+  iso_env = {
+    "GEM_HOME" => gem_home,
+    "GEM_PATH" => gem_home,
+    "BUNDLE_GEMFILE" => nil,
+    "RUBYOPT" => nil,
+  }
+  run_cmd(
+    ["gem", "install", "--no-document", "--ignore-dependencies", "--local", gem_out],
+    chdir: tmp,
+    env: iso_env,
+    label: "isolated gem install",
+    stage: "load",
+    options: options,
+  )
+  installed_sig = File.join(gem_home, "gems", "#{pkg[:gem_name]}-#{pkg[:version]}", "sig", "#{pkg[:require_name]}.rbs")
+  unless File.exist?(installed_sig) && File.read(installed_sig) == File.read(File.join(ROOT, "sig", "#{pkg[:require_name]}.rbs"))
+    fail_verify("The installed gem does not ship sig/#{pkg[:require_name]}.rbs as in the source", options: options)
+  end
+  $load_checks << { "name" => "gem-ships-sig", "status" => "pass", "detail" => "sig/#{pkg[:require_name]}.rbs installed" }
+
+  # Plain Gemfile outside the checkout with NO `require:` override
+  bundler_dir = File.join(tmp, "bundler-consumer")
+  FileUtils.mkdir_p(bundler_dir)
+  File.write(
+    File.join(bundler_dir, "Gemfile"),
+    <<~RUBY,
+      source "https://rubygems.org"
+      gem "#{pkg[:gem_name]}", "= #{pkg[:version]}"
+    RUBY
+  )
+  bundler_env = iso_env.merge(
+    "BUNDLE_GEMFILE" => File.join(bundler_dir, "Gemfile"),
+    "BUNDLE_PATH__SYSTEM" => "true",
+  )
+  run_cmd(["bundle", "install", "--local", "--quiet"], chdir: bundler_dir, env: bundler_env, label: "bundle install --local", stage: "load", options: options)
+
+  # Fresh process A: Bundler.require -> assert exact version + constant -> require canonical -> assert single init
+  check_a = <<~RUBY
+    require "bundler/setup"
+    Bundler.require(:default)
+    raise "Missing constant #{pkg[:const_name]}" unless Object.const_defined?(:#{pkg[:const_name]})
+    ver = #{pkg[:const_name]}::VERSION
+    raise "Expected version #{pkg[:version]}, got \#{ver}" unless ver == "#{pkg[:version]}"
+    oid1 = #{pkg[:const_name]}.object_id
+    c1 = #{pkg[:const_name]}.init_count
+    require "#{pkg[:require_name]}"
+    oid2 = #{pkg[:const_name]}.object_id
+    c2 = #{pkg[:const_name]}.init_count
+    raise "Expected same module object" unless oid1 == oid2
+    raise "Expected single initialization (1), got \#{c1} -> \#{c2}" unless c1 == 1 && c2 == 1
+  RUBY
+  run_cmd(["bundle", "exec", "ruby", "-e", check_a], chdir: bundler_dir, env: bundler_env, label: "Bundler.require -> canonical", stage: "load", options: options)
+  $load_checks << { "name" => "cruby-bundler-require-order", "status" => "pass", "detail" => "Bundler.require -> #{pkg[:require_name]} single-init verified" }
+
+  # Fresh process B (reverse order): canonical first -> gem name second -> assert single init
+  check_b = <<~RUBY
+    require "bundler/setup"
+    require "#{pkg[:require_name]}"
+    oid1 = #{pkg[:const_name]}.object_id
+    c1 = #{pkg[:const_name]}.init_count
+    require "#{pkg[:gem_name]}"
+    oid2 = #{pkg[:const_name]}.object_id
+    c2 = #{pkg[:const_name]}.init_count
+    raise "Expected same module object" unless oid1 == oid2
+    raise "Expected single initialization (1), got \#{c1} -> \#{c2}" unless c1 == 1 && c2 == 1
+  RUBY
+  run_cmd(["bundle", "exec", "ruby", "-e", check_b], chdir: bundler_dir, env: bundler_env, label: "canonical -> gem name", stage: "load", options: options)
+  $load_checks << { "name" => "cruby-reverse-require-order", "status" => "pass", "detail" => "#{pkg[:require_name]} -> #{pkg[:gem_name]} single-init verified" }
+
+  # Run installed CRuby consumer script to capture reference output
+  installed_script = File.join(bundler_dir, "consumer.rb")
+  File.write(installed_script, consumer_script(pkg[:require_name], pkg[:const_name]))
+  installed_cruby_out, = run_cmd(
+    ["bundle", "exec", "ruby", installed_script],
+    chdir: bundler_dir,
+    env: bundler_env,
+    label: "installed CRuby consumer",
+    stage: "behavior",
+    options: options,
+  )
+  puts "PASS [4/5] Isolated gem install, Bundler.require, and dual-order single-init verified"
+
+  # 5. Separate sibling Spinel consumer app via `spin new consumer` + `spin add --path`
+  consumer_parent = File.join(tmp, "spinel-consumers")
+  FileUtils.mkdir_p(consumer_parent)
+  run_cmd(["spin", "new", "consumer"], chdir: consumer_parent, label: "spin new consumer", stage: "compile", options: options)
+  consumer_dir = File.join(consumer_parent, "consumer")
+  run_cmd(["spin", "add", pkg[:gem_name], "--path", ROOT], chdir: consumer_dir, label: "spin add --path", stage: "compile", options: options)
+
+  spellings = pkg[:hyphenated] ? [pkg[:require_name], pkg[:gem_name]] : [pkg[:require_name]]
+  spellings.each do |spelling|
+    # Explicit native load check (separate from full behavioral parity)
+    File.write(File.join(consumer_dir, "bin", "consumer.rb"), load_only_script(spelling, pkg[:const_name]))
+    run_cmd(["spin", "build"], chdir: consumer_dir, label: "spin build load-check (require #{spelling.inspect})", stage: "compile", options: options)
+    load_out, = run_cmd([File.join(consumer_dir, "build", "bin", "consumer")], chdir: consumer_dir, label: "native load (require #{spelling.inspect})", stage: "load", options: options)
+    if load_out.strip == "loaded=#{pkg[:version]}"
+      $load_checks << { "name" => "native-load:#{spelling}", "status" => "pass", "detail" => load_out.strip }
+    else
+      $load_checks << { "name" => "native-load:#{spelling}", "status" => "fail", "detail" => "got #{load_out.strip.inspect}" }
+      fail_verify("Native load check failed for require #{spelling.inspect}: got #{load_out.inspect}", options: options)
+    end
+
+    # Full behavioral consumer check
+    File.write(File.join(consumer_dir, "bin", "consumer.rb"), consumer_script(spelling, pkg[:const_name]))
+    run_cmd(["spin", "build"], chdir: consumer_dir, label: "spin build (require #{spelling.inspect})", stage: "compile", options: options)
+    $compile_checks << { "name" => "spin-build-path:#{spelling}", "status" => "pass", "detail" => "compiled consumer with require #{spelling.inspect}" }
+
+    native_out, = run_cmd([File.join(consumer_dir, "build", "bin", "consumer")], chdir: consumer_dir, label: "native consumer (require #{spelling.inspect})", stage: "behavior", options: options)
+    if native_out != installed_cruby_out
+      diff_msg = "Native consumer output mismatch for require #{spelling.inspect}: #{CompatReport.first_diff_line(installed_cruby_out, native_out)}"
+      $behavior_checks << { "name" => "native-consumer-path:#{spelling}", "status" => "fail", "detail" => diff_msg }
+      if options[:report_path]
+        behavioral_failures << diff_msg
+      else
+        fail_verify("Native consumer output mismatch for require #{spelling.inspect}!\nCRuby:\n#{installed_cruby_out}\nSpinel:\n#{native_out}", options: options)
+      end
+    else
+      $behavior_checks << { "name" => "native-consumer-path:#{spelling}", "status" => "pass", "detail" => "matched installed CRuby output" }
+    end
+  end
+
+  # Also test local git dependency when the checkout has at least one commit
+  _git_out, _git_err, git_status = Open3.capture3("git", "rev-parse", "--verify", "HEAD", chdir: ROOT)
+  if git_status.success?
+    git_consumer_parent = File.join(tmp, "spinel-git-consumers")
+    FileUtils.mkdir_p(git_consumer_parent)
+    run_cmd(["spin", "new", "gitconsumer"], chdir: git_consumer_parent, label: "spin new gitconsumer", stage: "compile", options: options)
+    git_consumer_dir = File.join(git_consumer_parent, "gitconsumer")
+    run_cmd(["spin", "add", pkg[:gem_name], "--git", ROOT], chdir: git_consumer_dir, label: "spin add --git", stage: "compile", options: options)
+    File.write(File.join(git_consumer_dir, "bin", "gitconsumer.rb"), consumer_script(pkg[:require_name], pkg[:const_name]))
+    run_cmd(["spin", "build"], chdir: git_consumer_dir, label: "spin build (--git consumer)", stage: "compile", options: options)
+    $compile_checks << { "name" => "spin-build-git", "status" => "pass", "detail" => "compiled --git consumer" }
+    git_native_out, = run_cmd([File.join(git_consumer_dir, "build", "bin", "gitconsumer")], chdir: git_consumer_dir, label: "native --git consumer", stage: "behavior", options: options)
+    if git_native_out != installed_cruby_out
+      diff_msg = "Native --git consumer output mismatch: #{CompatReport.first_diff_line(installed_cruby_out, git_native_out)}"
+      $behavior_checks << { "name" => "native-consumer-git", "status" => "fail", "detail" => diff_msg }
+      if options[:report_path]
+        behavioral_failures << diff_msg
+      else
+        fail_verify("Native --git consumer output mismatch!\nCRuby:\n#{installed_cruby_out}\nSpinel:\n#{git_native_out}", options: options)
+      end
+    else
+      $behavior_checks << { "name" => "native-consumer-git", "status" => "pass", "detail" => "matched installed CRuby output" }
+    end
+  else
+    $skipped_checks << {
+      "name" => "native-consumer-git",
+      "stage" => "behavior",
+      "category" => "skipped",
+      "reason" => "checkout has no git HEAD commit; --git consumer test skipped",
+    }
+  end
+
+  if behavioral_failures.empty?
+    puts "PASS [5/5] Independent Spinel consumer app matched installed CRuby output for #{spellings.map(&:inspect).join(' & ')}"
+  end
+end
+
+if !behavioral_failures.empty?
+  fail_verify(behavioral_failures.join(" | "), options: options)
+end
+
+if options[:index]
+  require_relative "support/index_consumer"
+  begin
+    IndexConsumer.verify
+    $behavior_checks << {"name" => "native-consumer-index", "status" => "pass",
+                          "detail" => "matched fixture output and verified lock replay and diagnostics"}
+  rescue IndexConsumer::Failure => error
+    $behavior_checks << {"name" => "native-consumer-index", "status" => "fail",
+                          "detail" => error.message}
+    fail_verify(error.message, options: options)
+  end
+end
+
+finalized = write_report_if_requested(options)
+if finalized
+  puts "REPORT: #{options[:report_path]} (#{finalized.dig("outcome", "status")}: #{finalized.dig("outcome", "summary")})"
+  unless finalized.dig("outcome", "claim_valid")
+    warn "FAIL: compatibility report claim is not valid (#{finalized.dig("outcome", "status")}): #{finalized.dig("outcome", "reasons").join("; ")}"
+    exit 1
+  end
+end
+
+puts "ALL VERIFICATION CHECKS PASSED."
