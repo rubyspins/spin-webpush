@@ -1,6 +1,14 @@
 # frozen_string_literal: true
 
-module SpinWebpush
+require "openssl"
+require "uri"
+require_relative "spin_webpush/codec"
+require_relative "spin_webpush/vapid"
+require_relative "spin_webpush/encryption"
+require_relative "spin_webpush/delivery"
+
+# Web Push: RFC 8291 message encryption, RFC 8292 VAPID and delivery over Net::HTTP.
+module SpinWebPush
   VERSION = "0.1.0"
 
   @init_count = (@init_count || 0) + 1
@@ -9,28 +17,39 @@ module SpinWebpush
     @init_count
   end
 
-  # Format a trimmed label with an exclamation mark.
-  # Raises ArgumentError when the input is nil or blank.
-  def self.label(name)
-    raise ArgumentError, "name must be a non-empty String" unless name.is_a?(String)
+  # The push services browsers use; their subdomains count too.
+  HOSTS = %w[jmt17.google.com fcm.googleapis.com updates.push.services.mozilla.com web.push.apple.com notify.windows.com].freeze
 
-    trimmed = name.strip
-    raise ArgumentError, "name must not be blank" if trimmed.empty?
+  # What a browser's PushSubscription holds; p256dh and auth are base64url.
+  class Subscription
+    attr_reader :endpoint, :p256dh, :auth
 
-    trimmed.upcase + "!"
+    def initialize(endpoint:, p256dh:, auth:)
+      @endpoint = endpoint
+      @p256dh = p256dh
+      @auth = auth
+    end
   end
 
-  # Join non-empty tokens with a separator while preserving Unicode characters.
-  def self.join_tags(tags, separator = " · ")
-    raise ArgumentError, "tags must be an Array" unless tags.is_a?(Array)
+  # An https URL on the usual port, on one of hosts.
+  def self.permitted_endpoint?(url, hosts: HOSTS)
+    return false if url.bytesize > 2000 || !url.start_with?("https://")
 
-    cleaned = []
-    tags.each do |tag|
-      next if tag.nil?
+    uri = URI(url)
+    uri.port == 443 && uri.userinfo.nil? && push_host?(uri.host.to_s.downcase, hosts)
+  rescue URI::InvalidURIError
+    false
+  end
 
-      text = tag.to_s.strip
-      cleaned << text unless text.empty?
-    end
-    cleaned.join(separator)
+  def self.push_host?(host, hosts)
+    hosts.any? { |allowed| host == allowed || host.end_with?(".#{allowed}") }
+  end
+
+  # p256dh is a point on the curve, auth is 16 bytes.
+  def self.valid_keys?(p256dh, auth)
+    return false unless Codec.from_base64url(auth).bytesize == 16
+
+    point = Codec.from_base64url(p256dh)
+    point.bytesize == 65 && point.getbyte(0) == 4 && Codec.on_curve?(point)
   end
 end
