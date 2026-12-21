@@ -21,7 +21,7 @@ jobs:
     env:
       LANG: en_US.UTF-8
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v6
       - uses: ruby/setup-ruby@v1
         with:
           ruby-version: "4.0"
@@ -38,14 +38,14 @@ jobs:
     env:
       SPINEL_ROOT: ${{ github.workspace }}/.spinel # actions/cache refuses paths with ..
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v6
 
       - uses: ruby/setup-ruby@v1
         with:
           ruby-version: "3.4"
 
       - id: spinel-cache
-        uses: actions/cache@v4
+        uses: actions/cache@v6
         with:
           path: ${{ env.SPINEL_ROOT }}
           key: spinel-${{ matrix.os }}-${{ env.SPINEL_REV }}
@@ -84,7 +84,7 @@ jobs:
     continue-on-error: true
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v6
       - uses: ruby/setup-ruby@v1
         with:
           ruby-version: "3.4"
