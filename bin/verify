@@ -49,9 +49,9 @@ end.parse!(ARGV)
 if options[:spinel_root] && !options[:spinel_root].empty?
   spinel_root_abs = File.expand_path(options[:spinel_root])
   spinel_bin_dir = File.join(spinel_root_abs, "bin")
-  if File.directory?(spinel_bin_dir)
-    ENV["PATH"] = "#{spinel_bin_dir}#{File::PATH_SEPARATOR}#{ENV.fetch("PATH", "")}"
-  end
+  # Never fall back to another Spinel on PATH: the checks would pass on the wrong one.
+  abort "No Spinel in #{spinel_root_abs}" unless File.executable?(File.join(spinel_bin_dir, "spinel"))
+  ENV["PATH"] = "#{spinel_bin_dir}#{File::PATH_SEPARATOR}#{ENV.fetch("PATH", "")}"
   options[:spinel_root] = spinel_root_abs
 end
 
