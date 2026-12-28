@@ -21,11 +21,9 @@ module CompatReport
   SHA256_RE = /\Asha256:[0-9a-f]{64}\z/
   FULL_SHA_RE = /\A[0-9a-f]{40}\z/
 
-  module_function
+  extend self
 
-  def platform_id
-    RUBY_PLATFORM
-  end
+  def platform_id = RUBY_PLATFORM
 
   def uname_string
     out, _err, status = Open3.capture3("uname", "-srm")
@@ -34,12 +32,13 @@ module CompatReport
 
   def normalize_repo(repo)
     return nil if repo.nil?
+
     s = repo.to_s.strip
     return nil if s.empty? || s.casecmp("unknown").zero?
 
     s = s.sub(/\Agit@github\.com:/, "https://github.com/")
     s = "https://github.com/#{s}" if s.match?(%r{\A[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+\z})
-    s.sub(/\.git\z/, "")
+    s.delete_suffix(".git")
   end
 
   # Compute a deterministic SHA-256 over a sorted list of [relpath, bytes] pairs.
@@ -57,6 +56,7 @@ module CompatReport
     entries = relpaths.uniq.sort.map do |rel|
       full = File.join(root, rel)
       raise ArgumentError, "Missing file for source digest: #{full}" unless File.file?(full)
+
       [rel, File.binread(full)]
     end
     digest_entries(entries)
@@ -77,15 +77,16 @@ module CompatReport
       raise "Failed to extract #{gem_path}: #{xerr}" unless xst.success?
 
       entries = files.filter_map do |rel|
-        clean = rel.sub(%r{\A\./}, "")
+        clean = rel.delete_prefix("./")
         full = File.join(tmp, clean)
         next unless File.file?(full)
+
         [clean, File.binread(full)]
       end
       {
         "source_digest" => digest_entries(entries),
         "artifact_digest" => artifact_digest,
-        "packaged_files" => entries.map(&:first),
+        "packaged_files" => entries.map(&:first)
       }
     end
   end
@@ -99,11 +100,13 @@ module CompatReport
 
     inferred_root = spinel_root
     if inferred_root.nil? || inferred_root.empty?
-      real_bin = File.realpath(spinel_bin) rescue spinel_bin
-      candidate = File.expand_path("..", File.dirname(real_bin))
-      if File.exist?(File.join(candidate, ".git"))
-        inferred_root = candidate
+      real_bin = begin
+        File.realpath(spinel_bin)
+      rescue StandardError
+        spinel_bin
       end
+      candidate = File.expand_path("..", File.dirname(real_bin))
+      inferred_root = candidate if File.exist?(File.join(candidate, ".git"))
     end
 
     git_rev = nil
@@ -117,7 +120,7 @@ module CompatReport
       # Verify which remote actually contains HEAD instead of blindly assuming `origin`.
       br_out, _e, br_st = Open3.capture3("git", "-C", inferred_root, "branch", "-r", "--contains", "HEAD")
       containing_remotes = if br_st.success?
-                             br_out.lines.map { |l| l.strip.split("/").first }.compact.uniq
+                             br_out.lines.filter_map { |l| l.strip.split("/").first }.uniq
                            else
                              []
                            end
@@ -153,28 +156,24 @@ module CompatReport
       "reported_short_revision" => reported_short,
       "version_string" => version_string,
       "cruby_version" => RUBY_DESCRIPTION,
-      "provenance_notes" => provenance_notes,
+      "provenance_notes" => provenance_notes
     }
   end
 
-  def empty_stage(status = "not_run")
-    { "status" => status, "checks" => [] }
-  end
+  def empty_stage(status = "not_run") = { "status" => status, "checks" => [] }
 
   def build_stage(checks:, explicit_status: nil)
-    if explicit_status && checks.empty?
-      return { "status" => explicit_status, "checks" => [] }
-    end
+    return { "status" => explicit_status, "checks" => [] } if explicit_status && checks.empty?
     return { "status" => "not_run", "checks" => [] } if checks.empty?
 
     statuses = checks.map { |c| c["status"] }
     derived = if statuses.include?("fail")
                 "fail"
-              elsif statuses.all? { |s| s == "unsupported" }
+              elsif statuses.all?("unsupported")
                 "unsupported"
-              elsif statuses.all? { |s| s == "skipped" }
+              elsif statuses.all?("skipped")
                 "skipped"
-              elsif statuses.all? { |s| s == "pass" }
+              elsif statuses.all?("pass")
                 "pass"
               elsif statuses.include?("not_run") || statuses.include?("skipped") || statuses.include?("unsupported")
                 # Never infer a pass if any check in the stage was skipped/unsupported/not_run
@@ -202,7 +201,7 @@ module CompatReport
       "compiler_revision" => comp["revision"],
       "target" => env["target"],
       "platform" => env["platform"],
-      "adapter" => env["adapter"],
+      "adapter" => env["adapter"]
     }
     "sha256:#{Digest::SHA256.hexdigest(JSON.generate(payload))}"
   end
@@ -219,17 +218,11 @@ module CompatReport
     missing_evidence = []
     missing_evidence << "missing subject.gem" if subj["gem"].to_s.strip.empty?
     missing_evidence << "missing subject.version" if subj["version"].to_s.strip.empty?
-    unless subj["source_digest"].to_s.match?(SHA256_RE)
-      missing_evidence << "missing or invalid subject.source_digest"
-    end
+    missing_evidence << "missing or invalid subject.source_digest" unless subj["source_digest"].to_s.match?(SHA256_RE)
     missing_evidence << "missing subject.entry_point" if subj["entry_point"].to_s.strip.empty?
 
-    if normalize_repo(comp["repository"]).nil?
-      missing_evidence << "missing compiler.repository"
-    end
-    unless comp["revision"].to_s.match?(FULL_SHA_RE)
-      missing_evidence << "missing full 40-char compiler.revision"
-    end
+    missing_evidence << "missing compiler.repository" if normalize_repo(comp["repository"]).nil?
+    missing_evidence << "missing full 40-char compiler.revision" unless comp["revision"].to_s.match?(FULL_SHA_RE)
     Array(comp["provenance_notes"]).each do |note|
       missing_evidence << "compiler provenance: #{note}"
     end
@@ -246,7 +239,7 @@ module CompatReport
 
     STAGE_NAMES.each do |stage_name|
       st = stages[stage_name]
-      if !st.is_a?(Hash)
+      unless st.is_a?(Hash)
         incomplete_stages << "#{stage_name}:missing"
         next
       end
@@ -254,7 +247,7 @@ module CompatReport
       status = st["status"].to_s
       checks = Array(st["checks"])
 
-      if !VALID_STAGE_STATUSES.include?(status)
+      unless VALID_STAGE_STATUSES.include?(status)
         incomplete_stages << "#{stage_name}:invalid_status(#{status})"
         next
       end
@@ -310,7 +303,7 @@ module CompatReport
       "claim_key" => claim_key_for(report),
       "failed_stages" => failed_stages,
       "reasons" => reasons,
-      "summary" => summary,
+      "summary" => summary
     }
   end
 
@@ -331,7 +324,7 @@ module CompatReport
       return {
         "valid" => false,
         "status" => "missing",
-        "reasons" => ["no compatibility reports found"],
+        "reasons" => ["no compatibility reports found"]
       }
     end
 
@@ -350,7 +343,7 @@ module CompatReport
       return {
         "valid" => false,
         "status" => "missing",
-        "reasons" => ["no reports recorded for gem #{exp_gem.inspect}"],
+        "reasons" => ["no reports recorded for gem #{exp_gem.inspect}"]
       }
     end
 
@@ -363,7 +356,7 @@ module CompatReport
         target: exp_target, platform: exp_platform, adapter: exp_adapter).empty?
     end
 
-    if !exact_matches.empty?
+    unless exact_matches.empty?
       latest = exact_matches.last
       eval_outcome = evaluate(latest)
       if eval_outcome["claim_valid"]
@@ -372,7 +365,7 @@ module CompatReport
           "status" => "valid",
           "claim_key" => eval_outcome["claim_key"],
           "reasons" => [],
-          "matched_generated_at" => latest["generated_at"],
+          "matched_generated_at" => latest["generated_at"]
         }
       else
         return {
@@ -380,7 +373,7 @@ module CompatReport
           "status" => eval_outcome["status"],
           "claim_key" => eval_outcome["claim_key"],
           "reasons" => eval_outcome["reasons"],
-          "matched_generated_at" => latest["generated_at"],
+          "matched_generated_at" => latest["generated_at"]
         }
       end
     end
@@ -401,16 +394,14 @@ module CompatReport
       "prior_claim_key" => prior_eval["claim_key"],
       "prior_compiler" => {
         "repository" => prior.dig("compiler", "repository"),
-        "revision" => prior.dig("compiler", "revision"),
-      },
+        "revision" => prior.dig("compiler", "revision")
+      }
     }
   end
 
   def mismatches(report, gem:, version:, source_digest:, compiler_repository:, compiler_revision:, target:, platform:, adapter:)
     reasons = []
-    if gem && report.dig("subject", "gem") != gem
-      reasons << "gem_changed: prior=#{report.dig("subject", "gem").inspect} current=#{gem.inspect}"
-    end
+    reasons << "gem_changed: prior=#{report.dig("subject", "gem").inspect} current=#{gem.inspect}" if gem && report.dig("subject", "gem") != gem
     if version && report.dig("subject", "version") != version
       reasons << "version_changed: prior=#{report.dig("subject", "version").inspect} current=#{version.inspect}"
     end
@@ -451,6 +442,7 @@ module CompatReport
     raw.lines.filter_map do |line|
       line = line.strip
       next if line.empty?
+
       JSON.parse(line)
     end
   end
@@ -496,7 +488,7 @@ module CompatReport
         "name" => "native-compilation",
         "stage" => "compile",
         "category" => "skipped",
-        "reason" => "road bin/probe ran with --ruby-only; native compile and parity were not executed",
+        "reason" => "road bin/probe ran with --ruby-only; native compile and parity were not executed"
       }
     end
 
@@ -508,7 +500,7 @@ module CompatReport
         "gem" => gem_name,
         "version" => inferred_ver,
         "source_digest" => source_digest,
-        "entry_point" => entry_point,
+        "entry_point" => entry_point
       },
       "compiler" => {
         "name" => mode == "ruby-only" ? "cruby" : "spinel",
@@ -516,27 +508,27 @@ module CompatReport
         "revision" => rev,
         "version_string" => probe_hash["compiler"],
         "cruby_version" => probe_hash["ruby"],
-        "provenance_notes" => [],
+        "provenance_notes" => []
       },
       "environment" => {
         "target" => mode == "ruby-only" ? "cruby-only" : "native",
         "platform" => probe_hash["platform"] || platform_id,
-        "adapter" => adapter,
+        "adapter" => adapter
       },
       "commands" => commands || [
         {
           "label" => "road bin/probe (#{mode})",
           "stage" => mode == "ruby-only" ? "behavior" : "compile",
           "argv" => mode == "ruby-only" ? ["bin/probe", "--ruby-only"] : ["bin/probe"],
-          "exit_status" => checks_map.values.all? { |v| v["status"] == "pass" } ? 0 : 1,
-        },
+          "exit_status" => checks_map.values.all? { |v| v["status"] == "pass" } ? 0 : 1
+        }
       ],
       "stages" => {
         "compile" => mode == "ruby-only" ? empty_stage("skipped") : build_stage(checks: compile_checks),
         "load" => build_stage(checks: load_checks),
-        "behavior" => build_stage(checks: behavior_checks),
+        "behavior" => build_stage(checks: behavior_checks)
       },
-      "unsupported_or_skipped" => skipped,
+      "unsupported_or_skipped" => skipped
     }
 
     finalize_report(report)
@@ -573,7 +565,8 @@ module CompatReport
       b_st = stages.dig("behavior", "status") || "missing"
       skipped = Array(r["unsupported_or_skipped"])
       skip_col = skipped.empty? ? "none" : skipped.map { |s| "#{s["name"]} (#{s["category"]})" }.join("; ")
-      lines << "| #{gem_col} | #{ver_col} | #{compiler_col} | #{target_col} | #{adapter_col} | #{c_st} | #{l_st} | #{b_st} | #{skip_col} | **#{ev["status"]}** |"
+      cells = [gem_col, ver_col, compiler_col, target_col, adapter_col, c_st, l_st, b_st, skip_col, "**#{ev["status"]}**"]
+      lines << "| #{cells.join(" | ")} |"
     end
     lines.join("\n") + "\n"
   end
@@ -597,10 +590,10 @@ module CompatReport
     spinoff_ver = gem_spec_field(spinoff_gem, "version")
 
     compiler = resolve_compiler(
-      spinel_bin: spinel_bin,
-      spinel_root: spinel_root,
-      compiler_repo: compiler_repo,
-      compiler_rev: compiler_rev,
+      spinel_bin:,
+      spinel_root:,
+      compiler_repo:,
+      compiler_rev:
     )
 
     commands = []
@@ -612,26 +605,26 @@ module CompatReport
         "name" => "adapter:sqlite-bundled",
         "stage" => "behavior",
         "category" => "skipped",
-        "reason" => "run targeted #{adapter} adapter only",
+        "reason" => "run targeted #{adapter} adapter only"
       },
       {
         "name" => "adapter:postgresql",
         "stage" => "behavior",
         "category" => "skipped",
-        "reason" => "PostgreSQL adapter not exercised in SQLite pair check",
-      },
+        "reason" => "PostgreSQL adapter not exercised in SQLite pair check"
+      }
     ]
 
     record_cmd = lambda do |label, stage, argv, chdir:, env: {}|
       t0 = Process.clock_gettime(Process::CLOCK_MONOTONIC)
-      out, err, status = Open3.capture3(env, *argv, chdir: chdir)
+      out, err, status = Open3.capture3(env, *argv, chdir:)
       ms = ((Process.clock_gettime(Process::CLOCK_MONOTONIC) - t0) * 1000).round
       commands << {
         "label" => label,
         "stage" => stage,
         "argv" => argv,
         "exit_status" => status.exitstatus,
-        "duration_ms" => ms,
+        "duration_ms" => ms
       }
       [out, err, status]
     end
@@ -649,7 +642,7 @@ module CompatReport
         "BUNDLE_APP_CONFIG" => nil,
         "RUBYOPT" => nil,
         "RUBYLIB" => nil,
-        "LANG" => "en_US.UTF-8",
+        "LANG" => "en_US.UTF-8"
       }
 
       _out, err, st = record_cmd.call(
@@ -657,19 +650,18 @@ module CompatReport
         "load",
         ["gem", "install", "--local", "--no-document", "--ignore-dependencies", road_gem, spinoff_gem],
         chdir: work,
-        env: iso_env,
+        env: iso_env
       )
-      unless st.success?
-        load_checks << { "name" => "gem-install", "status" => "fail", "detail" => err.lines.first(3).join.strip }
-      else
-        load_checks << { "name" => "gem-install", "status" => "pass", "detail" => "installed spin-road #{road_ver} and spin-off #{spinoff_ver} into scratch GEM_HOME" }
+      if st.success?
+        load_checks << { "name" => "gem-install", "status" => "pass",
+"detail" => "installed spin-road #{road_ver} and spin-off #{spinoff_ver} into scratch GEM_HOME" }
 
         # Build isolated app bundle
         app_dir = File.join(work, "app")
         FileUtils.mkdir_p(app_dir)
         File.write(
           File.join(app_dir, "Gemfile"),
-          <<~RUBY,
+          <<~RUBY
             source "https://rubygems.org"
             gem "spin-road", "= #{road_ver}"
             gem "spin-off", "= #{spinoff_ver}"
@@ -681,20 +673,20 @@ module CompatReport
         bundle_env = iso_env.merge(
           "BUNDLE_GEMFILE" => File.join(app_dir, "Gemfile"),
           "BUNDLE_APP_CONFIG" => File.join(app_dir, ".bundle"),
-          "BUNDLE_PATH__SYSTEM" => "true",
+          "BUNDLE_PATH__SYSTEM" => "true"
         )
         _bout, berr, bst = record_cmd.call(
           "bundle install --local",
           "load",
           ["bundle", "install", "--local", "--quiet"],
           chdir: app_dir,
-          env: bundle_env,
+          env: bundle_env
         )
-        if bst.success?
-          load_checks << { "name" => "bundle-install", "status" => "pass", "detail" => "resolved installed spin-road + spin-off offline" }
-        else
-          load_checks << { "name" => "bundle-install", "status" => "fail", "detail" => berr.lines.first(3).join.strip }
-        end
+        load_checks << if bst.success?
+                         { "name" => "bundle-install", "status" => "pass", "detail" => "resolved installed spin-road + spin-off offline" }
+                       else
+                         { "name" => "bundle-install", "status" => "fail", "detail" => berr.lines.first(3).join.strip }
+                       end
 
         if bst.success?
           # Load check: Bundler.require and canonical require load each gem once from scratch GEM_HOME
@@ -717,16 +709,16 @@ module CompatReport
             "load",
             ["bundle", "exec", "ruby", "-e", load_probe],
             chdir: app_dir,
-            env: bundle_env,
+            env: bundle_env
           )
-          if lst.success? && lout.strip == "road=#{road_ver} spinoff=#{spinoff_ver}"
-            load_checks << { "name" => "cruby-pair-load", "status" => "pass", "detail" => lout.strip }
-          else
-            load_checks << { "name" => "cruby-pair-load", "status" => "fail", "detail" => (lerr.empty? ? lout : lerr).strip }
-          end
+          load_checks << if lst.success? && lout.strip == "road=#{road_ver} spinoff=#{spinoff_ver}"
+                           { "name" => "cruby-pair-load", "status" => "pass", "detail" => lout.strip }
+                         else
+                           { "name" => "cruby-pair-load", "status" => "fail", "detail" => (lerr.empty? ? lout : lerr).strip }
+                         end
 
           # Write minimal Road + Spinoff pair app (mirrors Road's examples/installed)
-          write_pair_app(app_dir, examples_dir: examples_dir, break_behavior: break_behavior)
+          write_pair_app(app_dir, examples_dir:, break_behavior:)
 
           # Compile stage: road-build server.rb -o build/app
           compile_env = bundle_env.merge("SPINEL_ROOT" => spinel_root)
@@ -735,7 +727,7 @@ module CompatReport
             "compile",
             ["bundle", "exec", "road-build", "server.rb", "-o", "build/app"],
             chdir: app_dir,
-            env: compile_env,
+            env: compile_env
           )
           build_log = "#{cout}\n#{cerr}"
           has_refusal = build_log.match?(/refus/i)
@@ -753,13 +745,13 @@ module CompatReport
               "load",
               [File.join(app_dir, "build/app"), "migrate"],
               chdir: app_dir,
-              env: iso_env.merge("NOTES_DB" => "native.sqlite3"),
+              env: iso_env.merge("NOTES_DB" => "native.sqlite3")
             )
-            if mst.success? && mout.include?("schema version 1")
-              load_checks << { "name" => "native-binary-load", "status" => "pass", "detail" => mout.strip }
-            else
-              load_checks << { "name" => "native-binary-load", "status" => "fail", "detail" => (merr.empty? ? mout : merr).strip }
-            end
+            load_checks << if mst.success? && mout.include?("schema version 1")
+                             { "name" => "native-binary-load", "status" => "pass", "detail" => mout.strip }
+                           else
+                             { "name" => "native-binary-load", "status" => "fail", "detail" => (merr.empty? ? mout : merr).strip }
+                           end
 
             # Behavior stage: compare CRuby Rack/Puma vs native build/app across CRUD + errors + restart
             cruby_mig_out, cruby_mig_err, cruby_mig_st = record_cmd.call(
@@ -767,29 +759,27 @@ module CompatReport
               "behavior",
               ["bundle", "exec", "ruby", "server.rb", "migrate"],
               chdir: app_dir,
-              env: bundle_env.merge("NOTES_DB" => "rack.sqlite3"),
+              env: bundle_env.merge("NOTES_DB" => "rack.sqlite3")
             )
-            if !cruby_mig_st.success?
-              behavior_checks << { "name" => "cruby-migrate", "status" => "fail", "detail" => cruby_mig_err.strip }
-            else
+            if cruby_mig_st.success?
               rack_transcript = cruby_mig_out + run_http_pair_suite(
-                app_dir: app_dir,
+                app_dir:,
                 env: bundle_env.merge("NOTES_DB" => "rack.sqlite3"),
                 start_cmd: ->(port) { ["bundle", "exec", "puma", "-q", "-t", "1:1", "-w", "0", "-b", "tcp://127.0.0.1:#{port}", "config.ru"] },
-                log_path: File.join(work, "puma.log"),
+                log_path: File.join(work, "puma.log")
               )
               native_transcript = mout.gsub("native.sqlite3", "rack.sqlite3") + run_http_pair_suite(
-                app_dir: app_dir,
+                app_dir:,
                 env: iso_env.merge("NOTES_DB" => "native.sqlite3"),
-                start_cmd: ->(port) { [File.join(app_dir, "build/app"), "serve"] },
+                start_cmd: ->(_port) { [File.join(app_dir, "build/app"), "serve"] },
                 port_env: true,
-                log_path: File.join(work, "native.log"),
+                log_path: File.join(work, "native.log")
               )
               commands << {
                 "label" => "HTTP CRUD + Unicode + restart parity suite (Rack vs native)",
                 "stage" => "behavior",
-                "argv" => ["http-pair-suite", "rack", "native"],
-                "exit_status" => (rack_transcript == native_transcript ? 0 : 1),
+                "argv" => %w[http-pair-suite rack native],
+                "exit_status" => (rack_transcript == native_transcript ? 0 : 1)
               }
 
               expected_transcript = <<~TXT
@@ -812,23 +802,29 @@ module CompatReport
                 behavior_checks << {
                   "name" => "http-crud-restart-parity",
                   "status" => "pass",
-                  "detail" => "Rack and native transcripts identical (#{rack_transcript.lines.size} lines) and match expected fixture",
+                  "detail" => "Rack and native transcripts identical (#{rack_transcript.lines.size} lines) and match expected fixture"
                 }
               else
                 diff_line = first_diff_line(expected_transcript, native_transcript)
                 diff_pair = first_diff_line(rack_transcript, native_transcript)
-                detail = rack_transcript != native_transcript ?
-                           "Rack vs native mismatch: #{diff_pair}" :
+                detail = if rack_transcript == native_transcript
                            "fixture mismatch: #{diff_line}"
+                         else
+                           "Rack vs native mismatch: #{diff_pair}"
+                         end
                 behavior_checks << {
                   "name" => "http-crud-restart-parity",
                   "status" => "fail",
-                  "detail" => detail,
+                  "detail" => detail
                 }
               end
+            else
+              behavior_checks << { "name" => "cruby-migrate", "status" => "fail", "detail" => cruby_mig_err.strip }
             end
           end
         end
+      else
+        load_checks << { "name" => "gem-install", "status" => "fail", "detail" => err.lines.first(3).join.strip }
       end
     end
 
@@ -846,24 +842,24 @@ module CompatReport
             "version" => spinoff_ver,
             "source_digest" => spinoff_digests["source_digest"],
             "artifact_digest" => spinoff_digests["artifact_digest"],
-            "entry_point" => "lib/spinoff.rb",
-          },
-        ],
+            "entry_point" => "lib/spinoff.rb"
+          }
+        ]
       },
       "compiler" => compiler,
       "environment" => {
         "target" => "native",
         "platform" => platform_id,
         "uname" => uname_string,
-        "adapter" => adapter,
+        "adapter" => adapter
       },
       "commands" => commands,
       "stages" => {
         "compile" => build_stage(checks: compile_checks),
         "load" => build_stage(checks: load_checks),
-        "behavior" => build_stage(checks: behavior_checks),
+        "behavior" => build_stage(checks: behavior_checks)
       },
-      "unsupported_or_skipped" => skipped,
+      "unsupported_or_skipped" => skipped
     }
 
     finalize_report(report)
@@ -872,6 +868,7 @@ module CompatReport
   def gem_spec_field(gem_path, field)
     out, err, st = Open3.capture3("gem", "spec", gem_path, field)
     raise "Failed to read #{field} from #{gem_path}: #{err}" unless st.success?
+
     out[/^#{Regexp.escape(field)}:\s*(.+)$/, 1]&.strip&.delete_prefix('"')&.delete_suffix('"')
   end
 
@@ -891,7 +888,7 @@ module CompatReport
         FileUtils.cp(File.join(examples_dir, f), File.join(app_dir, f))
       end
     else
-      File.write(File.join(app_dir, "app.rb"), <<~'RUBY')
+      File.write(File.join(app_dir, "app.rb"), <<~RUBY)
         # frozen_string_literal: true
         require "road"
         require "road/sqlite"
@@ -974,22 +971,23 @@ module CompatReport
           exit 2
         end
       RUBY
-      File.write(File.join(app_dir, "config.ru"), <<~'RUBY')
+      File.write(File.join(app_dir, "config.ru"), <<~RUBY)
         # frozen_string_literal: true
         require_relative "app"
         run NotesApp
       RUBY
     end
 
-    if break_behavior
-      # Deliberate behavioral defect that compiles cleanly on both runtimes
-      # (or diverges between native and expected fixture after successful compilation).
-      app_path = File.join(app_dir, "app.rb")
-      src = File.read(app_path)
-      mutated = src.sub('"not_found"', '"missing_record_injected_defect"')
-      raise "Could not inject behavioral defect into #{app_path}" if mutated == src
-      File.write(app_path, mutated)
-    end
+    return unless break_behavior
+
+    # Deliberate behavioral defect that compiles cleanly on both runtimes
+    # (or diverges between native and expected fixture after successful compilation).
+    app_path = File.join(app_dir, "app.rb")
+    src = File.read(app_path)
+    mutated = src.sub('"not_found"', '"missing_record_injected_defect"')
+    raise "Could not inject behavioral defect into #{app_path}" if mutated == src
+
+    File.write(app_path, mutated)
   end
 
   def run_http_pair_suite(app_dir:, env:, start_cmd:, log_path:, port_env: false)
@@ -1001,17 +999,15 @@ module CompatReport
       port = srv.addr[1]
       srv.close
       run_env = port_env ? env.merge("PORT" => port.to_s, "WORKERS" => "1") : env
-      pid = Process.spawn(run_env, *start_cmd.call(port), chdir: app_dir, [:out, :err] => [log_path, "a"])
+      pid = Process.spawn(run_env, *start_cmd.call(port), chdir: app_dir, %i[out err] => [log_path, "a"])
       begin
         ready = false
         100.times do
-          begin
-            TCPSocket.new("127.0.0.1", port).close
-            ready = true
-            break
-          rescue Errno::ECONNREFUSED, Errno::EHOSTUNREACH
-            sleep 0.05
-          end
+          TCPSocket.new("127.0.0.1", port).close
+          ready = true
+          break
+        rescue Errno::ECONNREFUSED, Errno::EHOSTUNREACH
+          sleep 0.05
         end
         raise "Server failed to start on port #{port}; log:\n#{File.read(log_path)}" unless ready
 
@@ -1028,8 +1024,16 @@ module CompatReport
         end
         out
       ensure
-        Process.kill("TERM", pid) rescue nil
-        Process.wait(pid) rescue nil
+        begin
+          Process.kill("TERM", pid)
+        rescue StandardError
+          nil
+        end
+        begin
+          Process.wait(pid)
+        rescue StandardError
+          nil
+        end
       end
     end
 
@@ -1041,16 +1045,17 @@ module CompatReport
       ["GET", "/notes/1", nil],
       ["GET", "/notes/2/raw", nil],
       ["GET", "/notes/99", nil],
-      ["GET", "/nowhere", nil],
+      ["GET", "/nowhere", nil]
     ]
     second_batch = [
       ["GET", "/notes/2", nil],
       ["GET", "/notes/1/raw", nil],
-      ["POST", "/notes", '{"title":"Third"}'],
+      ["POST", "/notes", '{"title":"Third"}']
     ]
 
     run_once.call(first_batch) + "-- restart\n" + run_once.call(second_batch)
   end
+
   def run_cli(argv)
     args = argv.dup
     cmd = args.shift

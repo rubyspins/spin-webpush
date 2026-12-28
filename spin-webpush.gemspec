@@ -11,9 +11,9 @@ Gem::Specification.new do |spec|
                      "Net::HTTP. No dependencies. Compiles natively with Spinel."
   spec.license = "MIT"
   spec.homepage = "https://github.com/rubyspins/spin-webpush"
-  spec.metadata = {"rubygems_mfa_required" => "true",
+  spec.metadata = { "rubygems_mfa_required" => "true",
                    "changelog_uri" => "https://github.com/rubyspins/spin-webpush/blob/main/CHANGELOG.md",
-                   "source_code_uri" => "https://github.com/rubyspins/spin-webpush"}
+                   "source_code_uri" => "https://github.com/rubyspins/spin-webpush" }
   spec.required_ruby_version = ">= 3.2"
 
   # Explicit file list works before the first git commit and ships both require spellings.
@@ -25,7 +25,7 @@ Gem::Specification.new do |spec|
     "spin-webpush.rb",
     "spin_webpush.rb",
     *Dir.glob("lib/**/*.rb", base: __dir__).sort,
-    *Dir.glob("sig/**/*.rbs", base: __dir__).sort,
+    *Dir.glob("sig/**/*.rbs", base: __dir__).sort
   ].uniq
   spec.require_paths = ["lib"]
   # rbs -I sig validate checks the signatures in sig/ (bin/verify runs it).

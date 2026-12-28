@@ -24,9 +24,7 @@ module SpinWebPush
       hkdf(shared, Codec.from_base64url(subscription.auth), "WebPush: info\x00".b + client + server, 32)
     end
 
-    def self.hkdf(ikm, salt, info, length)
-      OpenSSL::KDF.hkdf(ikm, salt: salt, info: info, length: length, hash: "SHA256")
-    end
+    def self.hkdf(ikm, salt, info, length) = OpenSSL::KDF.hkdf(ikm, salt:, info:, length:, hash: "SHA256")
 
     # One padded record, then its tag.
     def self.seal(message, key, nonce)

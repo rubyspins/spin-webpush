@@ -1,0 +1,5 @@
+# What reek found when spin-lint was added. Written by spin-lint --todo: fix and remove, don't add.
+detectors:
+  LongParameterList:
+    exclude:
+    - SpinWebPush#self.deliver

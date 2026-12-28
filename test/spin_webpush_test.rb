@@ -5,9 +5,7 @@ require "openssl"
 require "socket"
 require "spin_webpush"
 
-def check(name, passed)
-  puts "#{name}=#{passed ? "ok" : "FAIL"}"
-end
+def check(name, passed) = puts "#{name}=#{passed ? "ok" : "FAIL"}"
 
 def decode(text) = SpinWebPush::Codec.from_base64url(text)
 def encode(bytes) = SpinWebPush::Codec.base64url(bytes)
@@ -18,9 +16,7 @@ BROWSER_PUBLIC = "BCVxsr7N_eNgVRqvHtD0zTZsEc6-VV-JvLexhqUzORcxaOzi6-AYWXvTBHm4bj
 AUTH = "BTBZMqHH6r4Tts7J_aSIgg"
 PLAIN = "When I grow up, I want to be a watermelon"
 
-def subscription(endpoint)
-  SpinWebPush::Subscription.new(endpoint: endpoint, p256dh: BROWSER_PUBLIC, auth: AUTH)
-end
+def subscription(endpoint) = SpinWebPush::Subscription.new(endpoint:, p256dh: BROWSER_PUBLIC, auth: AUTH)
 
 def hkdf(ikm, salt, info, length) = SpinWebPush::Encryption.hkdf(ikm, salt, info, length)
 
@@ -64,11 +60,11 @@ end
 # VAPID
 key = SpinWebPush::Codec.random_scalar
 public_key = encode(SpinWebPush::Codec.public_point(key))
-vapid = SpinWebPush::Vapid.new(public_key: public_key, private_key: encode(key))
+vapid = SpinWebPush::Vapid.new(public_key:, private_key: encode(key))
 check("vapid_keys", vapid.public_key == public_key && vapid.private_key == encode(key))
 
 def refused?(public_key, private_key)
-  SpinWebPush::Vapid.new(public_key: public_key, private_key: private_key)
+  SpinWebPush::Vapid.new(public_key:, private_key:)
   false
 rescue ArgumentError
   true
@@ -106,7 +102,7 @@ def check_header(name, header, public_key, private_key, audience)
   head, claims = token.split(".")
   claims = JSON.parse(decode(claims))
   check("#{name}_shape", header.start_with?("vapid t=") && header.end_with?(", k=#{public_key}"))
-  check("#{name}_head", JSON.parse(decode(head)) == {"typ" => "JWT", "alg" => "ES256"})
+  check("#{name}_head", JSON.parse(decode(head)) == { "typ" => "JWT", "alg" => "ES256" })
   check("#{name}_aud", claims["aud"] == audience)
   check("#{name}_sub", claims["sub"] == "mailto:admin@example.test")
   check("#{name}_signature", verified?(token, public_key, private_key))
@@ -149,7 +145,7 @@ def exchange(vapid, status, extra)
   server = TCPServer.new("127.0.0.1", 0)
   url = "http://127.0.0.1:#{server.addr[1]}/send/abc"
   service = Thread.new { serve(server, status, extra) }
-  result = SpinWebPush.deliver(subscription(url), PLAIN, vapid: vapid, subject: "mailto:admin@example.test", timeout: 5)
+  result = SpinWebPush.deliver(subscription(url), PLAIN, vapid:, subject: "mailto:admin@example.test", timeout: 5)
   received = service.value
   server.close
   [result, received, url]
@@ -173,7 +169,7 @@ end
 
 silent = TCPServer.new("127.0.0.1", 0)
 begin
-  SpinWebPush.deliver(subscription("http://127.0.0.1:#{silent.addr[1]}/x"), PLAIN, vapid: vapid, subject: "mailto:a@example.test", timeout: 1)
+  SpinWebPush.deliver(subscription("http://127.0.0.1:#{silent.addr[1]}/x"), PLAIN, vapid:, subject: "mailto:a@example.test", timeout: 1)
   check("timeout", false)
 rescue Net::ReadTimeout
   check("timeout", true)

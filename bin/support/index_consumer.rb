@@ -7,9 +7,7 @@ require "tmpdir"
 class IndexConsumer
   class Failure < StandardError; end
 
-  def self.verify
-    Dir.mktmpdir("spin-index-", "/tmp") { |dir| new(File.realpath(dir)).verify }
-  end
+  def self.verify = Dir.mktmpdir("spin-index-", "/tmp") { |dir| new(File.realpath(dir)).verify }
 
   def initialize(dir)
     @root = dir
@@ -26,7 +24,7 @@ class IndexConsumer
       "GIT_AUTHOR_EMAIL" => "fixture@example.invalid",
       "GIT_COMMITTER_NAME" => "Spin index fixture",
       "GIT_COMMITTER_EMAIL" => "fixture@example.invalid",
-      "SPIN_INDEX" => "file://#{@index}",
+      "SPIN_INDEX" => "file://#{@index}"
     }
     FileUtils.mkdir_p(@env.fetch("HOME"))
     repository(@index)
@@ -39,10 +37,10 @@ class IndexConsumer
     repository(package)
     leaf_ref = release(leaf, "1.0.0", "index_leaf", 'def index_leaf = "from leaf"')
     high_ref = release(package, "1.2.0", "index_example",
-                       "require \"index_leaf\"\ndef index_example = \"high \" + index_leaf",
-                       'index-leaf = "1.0.0"')
-    register(leaf, {"1.0.0" => leaf_ref})
-    register(package, {"1.2.0" => high_ref})
+      "require \"index_leaf\"\ndef index_example = \"high \" + index_leaf",
+      'index-leaf = "1.0.0"')
+    register(leaf, { "1.0.0" => leaf_ref })
+    register(package, { "1.2.0" => high_ref })
     commit(@index)
 
     warm = consumer("warm")
@@ -50,17 +48,17 @@ class IndexConsumer
     run(warm, "spin", "build")
     expect_output(warm, "high from leaf")
     run(warm, "spin", "clean")
-    expect_output(warm, "high from leaf", env: {"SPIN_OFFLINE" => "1"})
+    expect_output(warm, "high from leaf", env: { "SPIN_OFFLINE" => "1" })
     check(File.read(lock_path(warm)) == lock, "repeat build changed its lock")
 
     low_ref = release(package, "1.1.0", "index_example",
-                      "require \"index_leaf\"\ndef index_example = \"low \" + index_leaf",
-                      'index-leaf = "1.0.0"')
-    register(package, {"1.2.0" => high_ref, "1.1.0" => low_ref})
+      "require \"index_leaf\"\ndef index_example = \"low \" + index_leaf",
+      'index-leaf = "1.0.0"')
+    register(package, { "1.2.0" => high_ref, "1.1.0" => low_ref })
     commit(@index)
     stale = consumer("stale", add: false)
     File.write(File.join(stale, "spin.toml"), "[package]\nname = \"stale\"\n\n[dependencies]\nindex-example = \"1.1.0\"\n")
-    run(stale, "spin", "lock", env: {"SPIN_OFFLINE" => "1"}, error: /no release of index-example/)
+    run(stale, "spin", "lock", env: { "SPIN_OFFLINE" => "1" }, error: /no release of index-example/)
     run(stale, "spin", "search", "index-example")
     verify_lock(stale, low_ref, "1.1.0", leaf_ref)
 
@@ -75,19 +73,19 @@ class IndexConsumer
 
     missing = release(package, "2.0.0")
     transitive = release(package, "3.0.0", "index_example",
-                         'require "index_absent"', 'index-absent = "*"')
-    register(package, {"2.0.0" => missing, "3.0.0" => transitive})
+      'require "index_absent"', 'index-absent = "*"')
+    register(package, { "2.0.0" => missing, "3.0.0" => transitive })
     commit(@index)
     broken = consumer("broken", version: "2.0.0")
     run(broken, "spin", "build", error: /cannot load such file -- index_example/)
     absent = consumer("absent", version: "3.0.0", add: false)
     run(absent, "spin", "add", "index-example", "--version", "3.0.0",
-        error: /not in the index: index-absent/)
+      error: /not in the index: index-absent/)
 
     begin
-      register(package, {"4.0.0" => transitive})
-    rescue Failure => error
-      raise unless error.message.include?("manifest disagrees with index")
+      register(package, { "4.0.0" => transitive })
+    rescue Failure => e
+      raise unless e.message.include?("manifest disagrees with index")
     else
       raise Failure, "accepted an index version that disagrees with the release manifest"
     end
@@ -100,9 +98,9 @@ class IndexConsumer
   def run(dir, *command, env: {}, error: nil)
     out, err, status = Open3.capture3(@env.merge(env), *command, chdir: dir, unsetenv_others: true)
     if error
-      check(!status.success? && error.match?(out + err), "#{command.join(' ')} should fail with #{error}:\n#{out}#{err}")
+      check(!status.success? && error.match?(out + err), "#{command.join(" ")} should fail with #{error}:\n#{out}#{err}")
     else
-      check(status.success?, "#{command.join(' ')} failed:\n#{out}#{err}")
+      check(status.success?, "#{command.join(" ")} failed:\n#{out}#{err}")
     end
     out
   end
@@ -122,9 +120,7 @@ class IndexConsumer
     run(dir, "git", "rev-parse", "HEAD").strip
   end
 
-  def manifest(name, version)
-    "[package]\nname = \"#{name}\"\nversion = \"#{version}\"\n"
-  end
+  def manifest(name, version) = "[package]\nname = \"#{name}\"\nversion = \"#{version}\"\n"
 
   def release(dir, version, feature = nil, code = nil, dependency = nil)
     body = manifest(File.basename(dir), version)
@@ -163,7 +159,7 @@ class IndexConsumer
   end
 
   def verify_lock(dir, package_ref, version, leaf_ref)
-    expected = {"index-example" => [version, package_ref], "index-leaf" => ["1.0.0", leaf_ref]}
+    expected = { "index-example" => [version, package_ref], "index-leaf" => ["1.0.0", leaf_ref] }
     run(dir, "spin", "lock")
     lock = File.read(lock_path(dir))
     entries = lock.split(/^\[lock\./).drop(1).to_h do |section|
@@ -175,7 +171,7 @@ class IndexConsumer
   end
 
   def expect_output(dir, expected, env: {})
-    out = run(dir, "spin", "run", env: env)
+    out = run(dir, "spin", "run", env:)
     check(out.lines.last&.chomp == expected, "expected #{expected.inspect}, got #{out.inspect}")
   end
 end

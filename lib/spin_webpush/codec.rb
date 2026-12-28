@@ -5,9 +5,7 @@ module SpinWebPush
   module Codec
     CURVE = "prime256v1"
 
-    def self.base64url(bytes)
-      [bytes].pack("m0").tr("+/", "-_").delete("=")
-    end
+    def self.base64url(bytes) = [bytes].pack("m0").tr("+/", "-_").delete("=")
 
     # "" when text is not base64.
     def self.from_base64url(text)
@@ -18,13 +16,9 @@ module SpinWebPush
       "".b
     end
 
-    def self.group
-      OpenSSL::PKey::EC::Group.new(CURVE)
-    end
+    def self.group = OpenSSL::PKey::EC::Group.new(CURVE)
 
-    def self.point(bytes)
-      OpenSSL::PKey::EC::Point.new(group, bytes)
-    end
+    def self.point(bytes) = OpenSSL::PKey::EC::Point.new(group, bytes)
 
     def self.on_curve?(bytes)
       point(bytes)
@@ -35,14 +29,10 @@ module SpinWebPush
 
     # 32 big-endian bytes as an Integer. Through OpenSSL::BN, since String#to_i(16) stops at
     # 64 bits when compiled.
-    def self.number(bytes)
-      OpenSSL::BN.new(bytes, 2).to_i
-    end
+    def self.number(bytes) = OpenSSL::BN.new(bytes, 2).to_i
 
     # The uncompressed public point of a private scalar.
-    def self.public_point(scalar)
-      group.generator.mul(number(scalar)).to_octet_string(:uncompressed)
-    end
+    def self.public_point(scalar) = group.generator.mul(number(scalar)).to_octet_string(:uncompressed)
 
     def self.random_scalar
       order = group.order.to_i
