@@ -1,5 +1,3 @@
-# frozen_string_literal: true
-
 # Machine-readable compatibility report builder, validator, ledger consumer, and
 # support-table renderer for Spinel + CRuby verification results.
 #
