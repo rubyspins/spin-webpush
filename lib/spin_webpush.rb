@@ -13,9 +13,7 @@ module SpinWebPush
 
   @init_count = (@init_count || 0) + 1
 
-  def self.init_count
-    @init_count
-  end
+  def self.init_count = @init_count
 
   # The push services browsers use; their subdomains count too.
   HOSTS = %w[jmt17.google.com fcm.googleapis.com updates.push.services.mozilla.com web.push.apple.com notify.windows.com].freeze
@@ -41,9 +39,7 @@ module SpinWebPush
     false
   end
 
-  def self.push_host?(host, hosts)
-    hosts.any? { |allowed| host == allowed || host.end_with?(".#{allowed}") }
-  end
+  def self.push_host?(host, hosts) = hosts.any? { |allowed| host == allowed || host.end_with?(".#{allowed}") }
 
   # p256dh is a point on the curve, auth is 16 bytes.
   def self.valid_keys?(p256dh, auth)

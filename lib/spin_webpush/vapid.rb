@@ -14,7 +14,7 @@ module SpinWebPush
       private_key = ENV.fetch("VAPID_PRIVATE_KEY", "").strip
       return nil if public_key.empty? && private_key.empty?
 
-      new(public_key: public_key, private_key: private_key)
+      new(public_key:, private_key:)
     end
 
     def initialize(public_key:, private_key:)
@@ -26,7 +26,7 @@ module SpinWebPush
     # The Authorization header for endpoint's push service, valid for 12 hours.
     # subject is a mailto: or https: URL the service can write to about trouble.
     def authorization(endpoint, subject:, now: Time.now.to_i)
-      claims = JSON.generate({"aud" => origin(endpoint), "exp" => now + (12 * 3600), "sub" => subject})
+      claims = JSON.generate({ "aud" => origin(endpoint), "exp" => now + (12 * 3600), "sub" => subject })
       input = "#{Codec.base64url('{"typ":"JWT","alg":"ES256"}')}.#{Codec.base64url(claims)}"
       "vapid t=#{input}.#{Codec.base64url(sign(input))}, k=#{@public_key}"
     end

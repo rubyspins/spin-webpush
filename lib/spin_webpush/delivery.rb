@@ -8,19 +8,13 @@ module SpinWebPush
 
   # The push service's answer. retry_after is in seconds, 0 when it names none.
   Result = Struct.new(:status, :retry_after) do
-    def success?
-      status >= 200 && status < 300
-    end
+    def success? = status >= 200 && status < 300
 
     # The subscription no longer exists: delete it.
-    def gone?
-      status == 404 || status == 410
-    end
+    def gone? = status == 404 || status == 410
 
     # Busy or broken: try again after retry_after.
-    def retry?
-      status == 429 || status >= 500
-    end
+    def retry? = status == 429 || status >= 500
   end
 
   # Encrypts payload for subscription and posts it to its endpoint. Network errors and
@@ -28,7 +22,7 @@ module SpinWebPush
   def self.deliver(subscription, payload, vapid:, subject:, ttl: TTL, urgency: "high", timeout: TIMEOUT)
     uri = URI(subscription.endpoint)
     request = Delivery.request(uri, ttl, urgency)
-    request["authorization"] = vapid.authorization(subscription.endpoint, subject: subject)
+    request["authorization"] = vapid.authorization(subscription.endpoint, subject:)
     request.body = encrypt(payload, subscription)
     Delivery.post(Delivery.connection(uri, timeout), request)
   end
