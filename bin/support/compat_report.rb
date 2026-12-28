@@ -21,7 +21,7 @@ module CompatReport
   SHA256_RE = /\Asha256:[0-9a-f]{64}\z/
   FULL_SHA_RE = /\A[0-9a-f]{40}\z/
 
-  module_function
+  extend self
 
   def platform_id = RUBY_PLATFORM
 
@@ -38,7 +38,7 @@ module CompatReport
 
     s = s.sub(/\Agit@github\.com:/, "https://github.com/")
     s = "https://github.com/#{s}" if s.match?(%r{\A[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+\z})
-    s.sub(/\.git\z/, "")
+    s.delete_suffix(".git")
   end
 
   # Compute a deterministic SHA-256 over a sorted list of [relpath, bytes] pairs.
@@ -77,7 +77,7 @@ module CompatReport
       raise "Failed to extract #{gem_path}: #{xerr}" unless xst.success?
 
       entries = files.filter_map do |rel|
-        clean = rel.sub(%r{\A\./}, "")
+        clean = rel.delete_prefix("./")
         full = File.join(tmp, clean)
         next unless File.file?(full)
 
@@ -120,7 +120,7 @@ module CompatReport
       # Verify which remote actually contains HEAD instead of blindly assuming `origin`.
       br_out, _e, br_st = Open3.capture3("git", "-C", inferred_root, "branch", "-r", "--contains", "HEAD")
       containing_remotes = if br_st.success?
-                             br_out.lines.map { |l| l.strip.split("/").first }.compact.uniq
+                             br_out.lines.filter_map { |l| l.strip.split("/").first }.uniq
                            else
                              []
                            end
@@ -169,11 +169,11 @@ module CompatReport
     statuses = checks.map { |c| c["status"] }
     derived = if statuses.include?("fail")
                 "fail"
-              elsif statuses.all? { |s| s == "unsupported" }
+              elsif statuses.all?("unsupported")
                 "unsupported"
-              elsif statuses.all? { |s| s == "skipped" }
+              elsif statuses.all?("skipped")
                 "skipped"
-              elsif statuses.all? { |s| s == "pass" }
+              elsif statuses.all?("pass")
                 "pass"
               elsif statuses.include?("not_run") || statuses.include?("skipped") || statuses.include?("unsupported")
                 # Never infer a pass if any check in the stage was skipped/unsupported/not_run
@@ -565,7 +565,8 @@ module CompatReport
       b_st = stages.dig("behavior", "status") || "missing"
       skipped = Array(r["unsupported_or_skipped"])
       skip_col = skipped.empty? ? "none" : skipped.map { |s| "#{s["name"]} (#{s["category"]})" }.join("; ")
-      lines << "| #{gem_col} | #{ver_col} | #{compiler_col} | #{target_col} | #{adapter_col} | #{c_st} | #{l_st} | #{b_st} | #{skip_col} | **#{ev["status"]}** |"
+      cells = [gem_col, ver_col, compiler_col, target_col, adapter_col, c_st, l_st, b_st, skip_col, "**#{ev["status"]}**"]
+      lines << "| #{cells.join(" | ")} |"
     end
     lines.join("\n") + "\n"
   end
