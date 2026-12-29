@@ -12,7 +12,7 @@ Gem::Specification.new do |spec|
   spec.metadata = { "rubygems_mfa_required" => "true",
                    "changelog_uri" => "https://github.com/rubyspins/spin-webpush/blob/main/CHANGELOG.md",
                    "source_code_uri" => "https://github.com/rubyspins/spin-webpush" }
-  spec.required_ruby_version = ">= 3.2"
+  spec.required_ruby_version = ">= 3.4"
 
   # Explicit file list works before the first git commit and ships both require spellings.
   spec.files = [
