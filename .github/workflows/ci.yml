@@ -13,32 +13,34 @@ permissions:
 
 jobs:
   lint:
+    if: github.event_name != 'schedule'
     uses: rubyspins/.github/.github/workflows/lint.yml@main
 
   cruby:
-    name: CRuby 4.1
+    name: CRuby
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
       - uses: ruby/setup-ruby@34b365e1e32b15356c6b9ac5c747c8bcfc9ffd5b # v1
         with:
-          ruby-version: "4.1"
+          ruby-version: ${{ github.event_name == 'schedule' && '4.0' || '4.1' }}
       - run: set -o pipefail; ruby --enable-frozen-string-literal -Ilib test/spin_webpush_test.rb | diff test/spin_webpush_test.expected -
 
   verify:
     name: Verify (${{ matrix.os }})
+    if: github.event_name != 'schedule'
     runs-on: ${{ matrix.os }}
     strategy:
       fail-fast: false
       matrix:
-        # Pull requests skip macOS, where GitHub often has no free machine. It runs on main, and locally before a merge.
-        os: ${{ fromJSON(github.event_name == 'pull_request' && '["ubuntu-latest"]' || '["ubuntu-latest", "macos-15"]') }}
+        # GitHub runs macOS only when asked, for it often has no free machine: use `ci-local --mac` before a merge or release.
+        os: ${{ fromJSON(github.event_name != 'workflow_dispatch' && '["ubuntu-latest"]' || '["ubuntu-latest", "macos-15"]') }}
     steps:
       - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
 
       - uses: ruby/setup-ruby@34b365e1e32b15356c6b9ac5c747c8bcfc9ffd5b # v1
         with:
-          ruby-version: "3.4"
+          ruby-version: ${{ startsWith(matrix.os, 'macos') && '4.1' || '3.4' }}
 
       - uses: rubyspins/spinel-check@main # reads .spinel-version
         with:
