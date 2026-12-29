@@ -15,6 +15,16 @@ jobs:
   lint:
     uses: rubyspins/.github/.github/workflows/lint.yml@main
 
+  cruby:
+    name: CRuby 4.1
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+      - uses: ruby/setup-ruby@34b365e1e32b15356c6b9ac5c747c8bcfc9ffd5b # v1
+        with:
+          ruby-version: "4.1"
+      - run: set -o pipefail; ruby --enable-frozen-string-literal -Ilib test/spin_webpush_test.rb | diff test/spin_webpush_test.expected -
+
   verify:
     name: Verify (${{ matrix.os }})
     runs-on: ${{ matrix.os }}
