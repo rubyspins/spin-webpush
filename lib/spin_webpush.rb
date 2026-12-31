@@ -7,7 +7,7 @@ require_relative "spin_webpush/delivery"
 
 # Web Push: RFC 8291 message encryption, RFC 8292 VAPID and delivery over Net::HTTP.
 module SpinWebPush
-  VERSION = "0.1.2"
+  VERSION = "0.1.3"
 
   @init_count = (@init_count || 0) + 1
 
