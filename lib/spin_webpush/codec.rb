@@ -1,5 +1,3 @@
-# frozen_string_literal: true
-
 module SpinWebPush
   # base64url and the P-256 arithmetic, spelled as CRuby and Spinel both understand it.
   module Codec
