@@ -2,6 +2,7 @@
 
 ## Unreleased
 
+- `bin/strict` refuses new dynamic calls when the gem is compiled. The gem's behavior does not change.
 - Needs Ruby 3.4 or later. Ruby 3.2 has reached the end of its life, and 3.3 does in March 2027.
 
 ## 0.1.3 (2026-12-31)

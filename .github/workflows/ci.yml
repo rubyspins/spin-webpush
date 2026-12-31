@@ -62,6 +62,11 @@ jobs:
           [ ! -x ./bin/compat-report-test ] || ./bin/compat-report-test
           ./bin/verify --index
 
+      - name: Check strict mode
+        run: |
+          bundle install --quiet
+          bin/strict
+
   upstream-master:
     name: Track upstream matz/spinel master (non-blocking)
     if: github.event_name == 'schedule' || github.event_name == 'workflow_dispatch'

@@ -48,4 +48,4 @@ push services browsers use. Pass `hosts:` for your own list.
 
 ## Development
 
-`bin/verify` (CRuby and Spinel) and `bin/lint`.
+`bin/verify` (CRuby and Spinel), `bin/lint` and `bin/strict`.

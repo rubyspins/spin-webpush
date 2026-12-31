@@ -1,0 +1,9 @@
+# What strict mode would refuse in the files that are not strict yet. Written by spin-strict --todo: fix and remove, don't add.
+strict/dynamic-call lib/spin_webpush/delivery.rb SpinWebPush::Delivery.connection ==: 1
+strict/missing-signature lib/spin_webpush/delivery.rb SpinWebPush::Delivery.answer answer: 1
+strict/missing-signature lib/spin_webpush/delivery.rb SpinWebPush::Delivery.connection connection: 1
+strict/missing-signature lib/spin_webpush/delivery.rb SpinWebPush::Delivery.post post: 1
+strict/missing-signature lib/spin_webpush/delivery.rb SpinWebPush::Delivery.request request: 1
+strict/widened-parameter lib/spin_webpush/delivery.rb SpinWebPush::Delivery.answer response: 1
+strict/widened-parameter lib/spin_webpush/delivery.rb SpinWebPush::Delivery.connection uri: 1
+strict/widened-parameter lib/spin_webpush/delivery.rb SpinWebPush::Delivery.request uri: 1

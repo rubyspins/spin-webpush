@@ -1,3 +1,5 @@
+# strict: true
+
 require "json"
 
 module SpinWebPush
@@ -44,6 +46,7 @@ module SpinWebPush
     def origin(endpoint)
       uri = URI(endpoint)
       base = "#{uri.scheme}://#{uri.host}"
+      # strict: allow a URI has a nil port when its scheme has none
       uri.port == uri.default_port ? base : "#{base}:#{uri.port}"
     end
 
