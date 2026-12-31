@@ -1,5 +1,3 @@
-# frozen_string_literal: true
-
 require "openssl"
 require "uri"
 require_relative "spin_webpush/codec"
