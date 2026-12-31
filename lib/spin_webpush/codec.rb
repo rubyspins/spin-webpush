@@ -1,3 +1,5 @@
+# strict: true
+
 module SpinWebPush
   # base64url and the P-256 arithmetic, spelled as CRuby and Spinel both understand it.
   module Codec
@@ -14,8 +16,10 @@ module SpinWebPush
       "".b
     end
 
+    # strict: allow it answers an OpenSSL type, which sig/ doesn't load
     def self.group = OpenSSL::PKey::EC::Group.new(CURVE)
 
+    # strict: allow as group
     def self.point(bytes) = OpenSSL::PKey::EC::Point.new(group, bytes)
 
     def self.on_curve?(bytes)
@@ -37,6 +41,7 @@ module SpinWebPush
       loop do
         bytes = OpenSSL::Random.random_bytes(32)
         value = number(bytes)
+        # strict: allow 256 bits don't fit a compiled Integer
         return bytes if value > 0 && value < order
       end
     end

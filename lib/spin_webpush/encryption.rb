@@ -1,3 +1,5 @@
+# strict: true
+
 module SpinWebPush
   RECORD_SIZE = "\x00\x00\x10\x00".b # 4096: one record holds any message
   MAX_MESSAGE = 3993 # 4096 less the header, the padding byte and the tag

@@ -1,0 +1,4 @@
+#!/usr/bin/env bash
+# bin/strict [option...]: refuses dynamic execution in the files that say "# strict: true" (github.com/rubyspins/spin-lint).
+cd "$(dirname "$0")/.." || exit
+exec bundle exec spin-strict "$@" test/spin_webpush_test.rb

@@ -10,6 +10,7 @@ module SpinWebPush
 
   def self.init_count: () -> Integer
   def self.permitted_endpoint?: (String url, ?hosts: Array[String]) -> bool
+  def self.push_host?: (String host, Array[String] hosts) -> bool
   def self.valid_keys?: (String p256dh, String auth) -> bool
   def self.encrypt: (String message, Subscription subscription, ?salt: String, ?sender_key: String) -> String
   def self.deliver: (Subscription subscription, String payload, vapid: Vapid, subject: String, ?ttl: Integer, ?urgency: String, ?timeout: Integer) -> Result
@@ -39,5 +40,25 @@ module SpinWebPush
     def success?: () -> bool
     def gone?: () -> bool
     def retry?: () -> bool
+  end
+
+  # The gem's own helpers, not for its users. group and point are left out: they answer OpenSSL's types, which sig/ doesn't load.
+  module Codec
+    CURVE: String
+
+    def self.base64url: (String bytes) -> String
+    def self.from_base64url: (String text) -> String
+    def self.on_curve?: (String bytes) -> bool
+
+    # untyped, because 256 bits don't fit the 64 of a compiled Integer.
+    def self.number: (String bytes) -> untyped
+    def self.public_point: (String scalar) -> String
+    def self.random_scalar: () -> String
+  end
+
+  module Encryption
+    def self.input_key: (Subscription subscription, String server, String sender_key) -> String
+    def self.hkdf: (String ikm, String salt, String info, Integer length) -> String
+    def self.seal: (String message, String key, String nonce) -> String
   end
 end

@@ -1,3 +1,5 @@
+# strict: true
+
 require "openssl"
 require "uri"
 require_relative "spin_webpush/codec"
@@ -32,6 +34,7 @@ module SpinWebPush
     return false if url.bytesize > 2000 || !url.start_with?("https://")
 
     uri = URI(url)
+    # strict: allow a URI has a nil port or user when it names none
     uri.port == 443 && uri.userinfo.nil? && push_host?(uri.host.to_s.downcase, hosts)
   rescue URI::InvalidURIError
     false
