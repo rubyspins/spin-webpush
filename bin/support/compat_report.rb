@@ -638,7 +638,7 @@ module CompatReport
         "BUNDLE_GEMFILE" => nil,
         "BUNDLE_PATH" => nil,
         "BUNDLE_APP_CONFIG" => nil,
-        "RUBYOPT" => nil,
+        "RUBYOPT" => "--enable-frozen-string-literal",
         "RUBYLIB" => nil,
         "LANG" => "en_US.UTF-8"
       }
@@ -887,7 +887,6 @@ module CompatReport
       end
     else
       File.write(File.join(app_dir, "app.rb"), <<~RUBY)
-        # frozen_string_literal: true
         require "road"
         require "road/sqlite"
         require "spinoff"
@@ -955,7 +954,6 @@ module CompatReport
         end
       RUBY
       File.write(File.join(app_dir, "server.rb"), <<~'RUBY')
-        # frozen_string_literal: true
         require_relative "app"
         require "road/server"
 
@@ -970,7 +968,6 @@ module CompatReport
         end
       RUBY
       File.write(File.join(app_dir, "config.ru"), <<~RUBY)
-        # frozen_string_literal: true
         require_relative "app"
         run NotesApp
       RUBY
